@@ -30,6 +30,11 @@ kotlin {
             implementation(projects.common.core.platform) // GeoProvider (гео-пинг I2)
             implementation(projects.common.core.datastore) // PulseSettings (opt-in)
             implementation(projects.common.feature.event.domain)
+            // Independent services; the city screen only composes them (05_Docs/SERVICES_ARCHITECTURE_2026-11-18.md).
+            implementation(projects.common.sdk.contracts)
+            implementation(projects.common.service.events)
+            implementation(projects.common.service.mapreports)
+            implementation(projects.common.service.weather)
         }
 
         commonTest.dependencies {

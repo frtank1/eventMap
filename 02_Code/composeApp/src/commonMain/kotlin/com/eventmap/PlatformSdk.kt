@@ -17,6 +17,7 @@ import com.eventmap.auth.data.authRepositoryModule
 import com.eventmap.auth.ui.HomeScreenProvider
 import com.eventmap.auth.ui.authModule
 import com.eventmap.map.screen.mapModule
+import com.eventmap.map.city.services.cityServicesModule
 import com.eventmap.event.data.eventRepositoryModule
 import com.eventmap.event.ui.eventModule
 import com.eventmap.profile.data.profileRepositoryModule
@@ -91,6 +92,7 @@ object PlatformSDK {
                 authModule,
                 appLockModule,
                 mapModule,
+                cityServicesModule, // независимые сервисы 3D-города: события, неточности карты, погода
                 eventRepositoryModule,
                 eventModule,
                 profileRepositoryModule,

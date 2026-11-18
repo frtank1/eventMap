@@ -33,6 +33,12 @@ internal class CityCovers(
     private val cache = linkedMapOf<Key, Cached>()
     private val slots = Semaphore(2)
 
+    /** Covers exist only for live events from the server; curated picks use category art. */
+    suspend fun loadCards(ids: List<String>, cards: List<com.eventmap.sdk.contracts.EventCard>): List<CityCover> =
+        load(ids, cards.filter { it.origin == com.eventmap.sdk.contracts.EventOrigin.LIVE }.map {
+            EventDetail(id = it.id, title = it.title, status = it.status, cover = it.cover, expiresAtMs = it.expiresAtMs)
+        })
+
     suspend fun load(ids: List<String>, events: List<EventDetail>): List<CityCover> = coroutineScope {
         val allowed = events.filter { it.visibility == "public" && it.status !in setOf("ended", "cancelled") }
             .filter { (it.expiresAtMs ?: Long.MAX_VALUE) > Clock.System.now().toEpochMilliseconds() }
