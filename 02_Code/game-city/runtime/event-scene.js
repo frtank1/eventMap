@@ -28,13 +28,36 @@ function ribbon(points,width,y){
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('along',new THREE.Float32BufferAttribute(along,1));g.setAttribute('side',new THREE.Float32BufferAttribute(side,1));g.userData.length=d;return g;
 }
-function label(text,color){
+// Label priority: 0 = event title, 1 = zones, 2 = gates and parking. Detail labels only
+// appear close up, and a label that would overlap a more important one on screen is hidden.
+export const LABEL_RANGE=Object.freeze([Infinity,900,550]);
+function label(text,color,priority=1){
   const cv=document.createElement('canvas'),g=cv.getContext('2d'),font='700 30px system-ui,sans-serif';g.font=font;
   const w=Math.ceil(g.measureText(text).width)+36,h=50;cv.width=w;cv.height=h;g.font=font;
   g.fillStyle=color;g.beginPath();g.roundRect(0,0,w,h,14);g.fill();g.fillStyle='#fff';g.textBaseline='middle';g.fillText(text,18,h/2+1);
   const map=new THREE.CanvasTexture(cv);map.colorSpace=THREE.SRGBColorSpace;
   const s=new THREE.Sprite(new THREE.SpriteMaterial({map,depthTest:false,depthWrite:false,sizeAttenuation:false,toneMapped:false}));
-  s.scale.set(.022*w/h,.022,1);s.renderOrder=40;return s;
+  s.scale.set(.022*w/h,.022,1);s.renderOrder=40+(2-priority);s.userData.label={priority,base:s.scale.clone(),shown:1};return s;
+}
+const ndc=new THREE.Vector3(),anchor=new THREE.Vector3();
+/** Screen-space declutter: important labels first, others only where they fit and the camera is close. */
+export function declutterLabels(labels,camera,group,dt=1){
+  group.getWorldPosition(anchor);
+  const distance=camera.position.distanceTo(anchor),P=camera.projectionMatrix.elements,placed=[];
+  for(const l of labels){
+    const meta=l.userData.label;let want=distance<=LABEL_RANGE[meta.priority];
+    // The title shrinks a little with distance instead of covering the district.
+    if(meta.priority===0){const k=THREE.MathUtils.clamp(1-(distance-900)/5000,.72,1);l.scale.set(meta.base.x*k,meta.base.y*k,1);}
+    if(want){
+      ndc.copy(l.position).applyMatrix4(group.matrixWorld).project(camera);
+      const hx=l.scale.x*P[0]/2+.012,hy=l.scale.y*P[5]/2+.01;
+      const box=[ndc.x-hx,ndc.x+hx,ndc.y-hy,ndc.y+hy];
+      if(ndc.z>1||ndc.z<-1||placed.some(b=>box[0]<b[1]&&box[1]>b[0]&&box[2]<b[3]&&box[3]>b[2]))want=false;else placed.push(box);
+    }
+    meta.shown+=((want?1:0)-meta.shown)*Math.min(1,dt*8);
+    l.material.opacity=meta.shown;l.visible=meta.shown>.03;
+  }
+  return placed.length;
 }
 
 export function createEventScene(cfg,project){
@@ -70,7 +93,7 @@ export function createEventScene(cfg,project){
     const c=new THREE.Color(z.color);
     add(new THREE.Mesh(shape(z.polygon,.25),z.floor==='waves'?waves:own(new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.24,depthWrite:false,toneMapped:false})))).renderOrder=2;
     outline(z.polygon,.45,.8,c);
-    const [x0,x1,y0,y1]=bbox(z.polygon),t=add(label(z.title,z.color));t.position.set((x0+x1)/2,9,-(y0+y1)/2);
+    const [x0,x1,y0,y1]=bbox(z.polygon),t=add(label(z.title,z.color,1));t.position.set((x0+x1)/2,9,-(y0+y1)/2);
   }
 
   // Stage, truss and animated LED walls.
@@ -91,7 +114,7 @@ export function createEventScene(cfg,project){
       const [ax,az]=L(...sc.from),[bx,bz]=L(...sc.to),len=Math.hypot(bx-ax,bz-az),h=sc.top-sc.bottom;
       const m=add(new THREE.Mesh(own(new THREE.PlaneGeometry(len,h)),led));m.position.set((ax+bx)/2,sc.bottom+h/2,(az+bz)/2);m.rotation.y=-Math.atan2(bz-az,bx-ax);
     }
-    const t=add(label(cfg.title||'Сцена','#7c5cff'));t.position.set(s.at[0],s.wall+7,-s.at[1]);
+    const t=add(label(cfg.title||'Сцена','#7c5cff',0));t.position.set(s.at[0],s.wall+7,-s.at[1]);
   }
 
   // Lasers: thin additive beams fading along their length, swept every frame.
@@ -142,7 +165,7 @@ export function createEventScene(cfg,project){
     const [x,y]=g.at,c=g.kind==='in'?0x22c55e:0xef4444,w=10,a2=g.across?[x,y-w/2]:[x-w/2,y],b2=g.across?[x,y+w/2]:[x+w/2,y];
     for(const [px,py] of [a2,b2])box(px,py,0,1.2,1.2,6,0xe5e7eb);
     const beam=add(new THREE.Mesh(own(new THREE.BoxGeometry(g.across?.6:w,.6,g.across?w:.6)),glow(c)));beam.position.set(x,6.4,-y);
-    const t=add(label(g.title,g.kind==='in'?'#16a34a':'#dc2626'));t.position.set(x,9.5,-y);
+    const t=add(label(g.title,g.kind==='in'?'#16a34a':'#dc2626',2));t.position.set(x,9.5,-y);
   }
 
   // Parking: asphalt, bays, cars and shuttle buses.
@@ -155,7 +178,7 @@ export function createEventScene(cfg,project){
     const carMesh=add(new THREE.InstancedMesh(carGeo,solid(0xffffff,{metalness:.3,roughness:.4}),Math.max(1,cars.length)));carMesh.count=cars.length;
     cars.forEach(([x,y,c],i)=>{dummy.position.set(x,.1,-y);dummy.updateMatrix();carMesh.setMatrixAt(i,dummy.matrix);carMesh.setColorAt(i,tone.setHex(c));});
     for(let i=0;i<(pk.buses||0);i++){const x=px1-14-i*16,y=py1-6;box(x,y,0,3,12,3.2,0xfacc15);const w=add(new THREE.Mesh(own(new THREE.BoxGeometry(.1,.7,10)),glow(0xfff3c4)));w.position.set(x+1.56,2.2,-y);}
-    const t=add(label('P · Парковка','#2563eb'));t.position.set((px0+px1)/2,10,-(py0+6));
+    const t=add(label('P · Парковка','#2563eb',2));t.position.set((px0+px1)/2,10,-(py0+6));
   }
 
   // Visitor routes: dashes flowing in the walking direction.
@@ -169,17 +192,19 @@ export function createEventScene(cfg,project){
 
   for(const [color,list] of boxes){const geo=own(mergeBoxes(list));list.forEach(g=>g.dispose());const m=add(new THREE.Mesh(geo,solid(color)));m.castShadow=true;m.receiveShadow=true;}
 
-  let crowdCount=total;
+  let crowdCount=total,lastTime=null;
+  const labels=[];group.traverse(o=>{if(o.userData.label)labels.push(o);});labels.sort((a,b)=>a.userData.label.priority-b.userData.label.priority);
   return {group,
     // The scene's own camera framing: three quarters from the south-west, like a venue render.
     focus:{target:new THREE.Vector3(a.x,0,a.z),offset:new THREE.Vector3(-170,190,260)},
-    update(time,pixelRatio=1,reduced=false){
-      const t=reduced?0:time;for(const m of timed)m.uniforms.uTime.value=t;crowdMat.uniforms.uPixel.value=pixelRatio;
+    update(time,pixelRatio=1,reduced=false,camera=null){
+      const t=reduced?0:time;
+      if(camera){const dt=reduced||lastTime===null?1:Math.max(0,time-lastTime);lastTime=time;declutterLabels(labels,camera,group,dt);}for(const m of timed)m.uniforms.uTime.value=t;crowdMat.uniforms.uPixel.value=pixelRatio;
       for(const l of lasers){const az=Math.sin(t*.9+l.phase)*.9,el=.18+.2*Math.sin(t*.63+l.phase*1.3);
         // Beam axis: y-up cylinder tilted toward the audience (+z) and swept sideways.
         l.root.rotation.set(Math.PI/2-el,0,0);l.root.rotateOnWorldAxis(new THREE.Vector3(0,1,0),az);}
     },
-    stats:()=>({eventScene:cfg.id||'scene',eventCrowd:crowdCount,eventDraws:group.children.length}),
+    stats:()=>({eventScene:cfg.id||'scene',eventCrowd:crowdCount,eventDraws:group.children.length,eventLabels:labels.filter(l=>l.visible).length}),
     destroy(){group.removeFromParent();for(const d of disposables){d.map?.dispose?.();d.dispose?.();}group.traverse(o=>{if(o.isSprite){o.material.map?.dispose();o.material.dispose();}if(o.isInstancedMesh)o.dispose();});}};
 }
 

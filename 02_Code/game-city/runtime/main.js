@@ -477,7 +477,7 @@ function render(t) {
   scene.fog.near=backdrop?distance+24000:distance+reach*(quarterMode?.18:.38);scene.fog.far=backdrop?Math.min(72000,distance+49000):distance+reach*1.03;
   sky.update(camera,sceneTime);
   weatherFx?.update(sceneTime,camera,controls.target,reducedMotion.matches,renderer.getPixelRatio());
-  eventScene?.update(sceneTime,renderer.getPixelRatio(),reducedMotion.matches);
+  eventScene?.update(sceneTime,renderer.getPixelRatio(),reducedMotion.matches,camera);
   if(night&&khanMembranes.length){
     // About nine seconds per colour with a short cross-fade; still under reduced motion.
     const t=reducedMotion.matches?0:sceneTime/9,i=Math.floor(t),f=t-i,k=Math.max(0,(f-.75)/.25),n=KHAN_SHOW.length;
