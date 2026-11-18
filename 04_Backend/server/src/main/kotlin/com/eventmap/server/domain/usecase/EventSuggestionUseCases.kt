@@ -5,14 +5,6 @@ import com.eventmap.server.domain.repository.EventRepository
 import com.eventmap.server.domain.repository.VenueCatalog
 import java.time.Instant
 
-/** Pilot city. A suggestion outside it is almost always a mistake or spam. */
-object PilotCity {
-    const val SOUTH = 50.9
-    const val NORTH = 51.4
-    const val WEST = 71.1
-    const val EAST = 71.9
-    fun contains(lat: Double, lng: Double) = lat in SOUTH..NORTH && lng in WEST..EAST
-}
 
 /**
  * «Предложить событие» without an account. Whatever the form sends, the result is a public

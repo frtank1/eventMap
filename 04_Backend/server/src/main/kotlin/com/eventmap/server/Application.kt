@@ -1,8 +1,6 @@
 package com.eventmap.server
 
 import com.eventmap.server.config.AppConfig
-import com.eventmap.server.presentation.routes.venueRoutes
-import com.eventmap.server.presentation.routes.adminVenueRoutes
 import com.eventmap.server.data.db.DatabaseFactory
 import com.eventmap.server.di.appModule
 import com.eventmap.server.domain.usecase.AddCommentUseCase
@@ -80,8 +78,8 @@ import com.eventmap.server.presentation.routes.authRoutes
 import com.eventmap.server.presentation.routes.adminRoutes
 import com.eventmap.server.presentation.routes.adminEventRoutes
 import com.eventmap.server.presentation.routes.eventSuggestionRoutes
-import com.eventmap.server.presentation.routes.mapReportRoutes
-import com.eventmap.server.presentation.routes.adminMapReportRoutes
+import com.eventmap.server.presentation.routes.adminConsoleRoutes
+import com.eventmap.server.mapdata.mapDataRoutes
 import com.eventmap.server.presentation.routes.businessRoutes
 import com.eventmap.server.presentation.routes.eventRoutes
 import com.eventmap.server.presentation.routes.friendRoutes
@@ -254,19 +252,17 @@ fun Application.module() {
     val updateEvent: com.eventmap.server.domain.usecase.UpdateEventUseCase by inject()
     val deleteEvent: com.eventmap.server.domain.usecase.DeleteEventUseCase by inject()
     val eventRepository: com.eventmap.server.domain.repository.EventRepository by inject()
-    val venueCatalog: com.eventmap.server.domain.repository.VenueCatalog by inject()
     val venueEditor: com.eventmap.server.domain.repository.VenueEditor by inject()
     val suggestEvent: com.eventmap.server.domain.usecase.SuggestEventUseCase by inject()
     val moderateEvent: com.eventmap.server.domain.usecase.ModerateEventUseCase by inject()
     val mapReports: com.eventmap.server.domain.repository.MapReportRepository by inject()
-    val submitMapReport: com.eventmap.server.domain.usecase.SubmitMapReportUseCase by inject()
-    val resolveMapReport: com.eventmap.server.domain.usecase.ResolveMapReportUseCase by inject()
 
     routing {
         // The public content channel has its own CORS policy. Do not widen API origins.
-        worldRoutes()
+        // Map-data service: in this process unless MAPDATA_URL points to a separate one.
+        val mapDataHere = config.mapDataUrl.isBlank()
+        if (mapDataHere) worldRoutes()
         route("/") {
-            venueRoutes(venueCatalog)
             install(CORS) {
                 allowHeader(HttpHeaders.ContentType)
                 allowHeader(HttpHeaders.Authorization)
@@ -282,7 +278,6 @@ fun Application.module() {
             eventRepository,
         )
         eventSuggestionRoutes(suggestEvent) // «Предложить событие» без аккаунта → очередь модерации
-        mapReportRoutes(submitMapReport) // «Неточность на карте» без аккаунта → очередь в админке
         mediaRoutes(presignUpload, confirmMedia, eventMedia, mediaBlobs, config, muxVideo)
         videoRoutes(videoFeed, reactVideo, createVideo, muxVideo)
         muxRoutes(muxVideo)
@@ -299,9 +294,9 @@ fun Application.module() {
         feedRoutes(getFeed, getNotifications, markNotificationsRead, getSubscriptions, getSubscriptionRequests, respondSubscriptionRequest)
         searchRoutes(searchUseCase)
         adminRoutes(businessRepository, questRepository, config.adminKey) // /admin — модерация бизнесов и квестов
-        adminVenueRoutes(venueEditor, config.adminKey)
+        adminConsoleRoutes()
         adminEventRoutes(eventRepository, moderateEvent, config.adminKey) // очередь предложений событий
-        adminMapReportRoutes(mapReports, resolveMapReport, config.adminKey) // неточности карты
+        if (mapDataHere) mapDataRoutes(venueEditor, mapReports, config.adminKey) // здания, планы, неточности карты
         }
     }
 }

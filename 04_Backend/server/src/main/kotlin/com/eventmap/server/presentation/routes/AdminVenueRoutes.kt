@@ -24,10 +24,6 @@ private const val PLAN_BODY_LIMIT = 1024 * 1024
 private suspend inline fun <reified T> ApplicationCall.planResponse(value: T) =
     respondText(venueAdminJson.encodeToString(value),ContentType.Application.Json)
 
-internal fun ApplicationCall.validAdminKey(key: String): Boolean {
-    val supplied=request.header("X-Admin-Key") ?: return false
-    return key.isNotBlank() && supplied.length<=4096 && MessageDigest.isEqual(key.toByteArray(),supplied.toByteArray())
-}
 
 private suspend fun ApplicationCall.planAction(key: String, action: suspend ApplicationCall.() -> Unit) {
     response.header(HttpHeaders.CacheControl,"no-store")
@@ -62,7 +58,8 @@ private suspend inline fun <reified T> ApplicationCall.planBody(): T {
     catch(e: CharacterCodingException) { throw VenueEditError("INVALID_JSON","Требуется UTF-8") }
 }
 
-fun Route.adminVenueRoutes(editor: VenueEditor, adminKey: String) {
+/** The admin console page and scripts (shared by both services; APIs are mounted separately). */
+fun Route.adminConsoleRoutes() {
     // Fixed resources only; never resolve a client-supplied filesystem path.
     for((url,file,type) in listOf(
         Triple("/admin","index.html",ContentType.Text.Html),
@@ -78,6 +75,10 @@ fun Route.adminVenueRoutes(editor: VenueEditor, adminKey: String) {
         val content=VenueEditor::class.java.classLoader.getResourceAsStream("admin-venues/$file")!!.use { it.readBytes().toString(Charsets.UTF_8) }
         call.respondText(content,type)
     }
+}
+
+/** Building plans editor API — part of the map-data service. */
+fun Route.adminVenueRoutes(editor: VenueEditor, adminKey: String) {
     get("/admin/api/venues") { call.planAction(adminKey) { planResponse(editor.list()) } }
     get("/admin/api/venues/{buildingId}") { call.planAction(adminKey) {
         planResponse(editor.editor(venueId()) ?: throw VenueEditError("NOT_FOUND","Здание не найдено"))

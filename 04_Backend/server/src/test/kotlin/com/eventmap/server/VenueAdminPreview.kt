@@ -22,6 +22,6 @@ fun main() {
     val editor=DbVenueCatalog(database=database)
     embeddedServer(Netty,host="127.0.0.1",port=4891) {
         install(ContentNegotiation){json(Json{encodeDefaults=true})}
-        routing { adminVenueRoutes(editor,"local-venue-test-only");venueRoutes(editor) }
+        routing { adminConsoleRoutes();adminVenueRoutes(editor,"local-venue-test-only");venueRoutes(editor) }
     }.start(wait=true)
 }

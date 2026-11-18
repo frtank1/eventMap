@@ -1,0 +1,14 @@
+# Map-data service only: /world (3D city content), /venues (building plans), /map/reports.
+# Same build as the main server, different entry point. Set DB_URL/DB_USER/DB_PASSWORD
+# (the same database as core for now), ADMIN_KEY and CORS_HOSTS.
+# The main server then gets MAPDATA_URL=<this service's URL> and stops serving these paths.
+FROM gradle:8.7-jdk17 AS build
+WORKDIR /app
+COPY . .
+RUN gradle installDist --no-daemon
+
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY --from=build /app/build/install/eventmap-server/ ./
+EXPOSE 8080
+CMD ["java", "-cp", "lib/*", "com.eventmap.server.mapdata.MapDataServiceKt"]

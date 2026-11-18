@@ -7,6 +7,7 @@ import com.eventmap.server.data.repository.QuestRepositoryImpl
 import com.eventmap.server.data.venue.DbVenueCatalog
 import com.eventmap.server.presentation.routes.adminRoutes
 import com.eventmap.server.presentation.routes.adminVenueRoutes
+import com.eventmap.server.presentation.routes.adminConsoleRoutes
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
@@ -23,7 +24,7 @@ import kotlin.test.*
 
 class AdminConsoleTest {
     @Test fun shellHasSameSecurityPolicyAtBothEntrypoints() = testApplication {
-        application { routing { adminVenueRoutes(DbVenueCatalog(), "test-only") } }
+        application { routing { adminConsoleRoutes(); adminVenueRoutes(DbVenueCatalog(), "test-only") } }
         val root = client.get("/admin")
         val plans = client.get("/admin/venues")
         assertEquals(root.bodyAsText(), plans.bodyAsText())

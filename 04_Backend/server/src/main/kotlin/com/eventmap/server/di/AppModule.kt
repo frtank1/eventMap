@@ -102,7 +102,12 @@ val appModule = module {
 
     single<EventRepository> { EventRepositoryImpl() }
     single<com.eventmap.server.domain.repository.VenueEditor> { com.eventmap.server.data.venue.DbVenueCatalog() }
-    single<com.eventmap.server.domain.repository.VenueCatalog> { get<com.eventmap.server.domain.repository.VenueEditor>() }
+    // Separate map-data service (MAPDATA_URL): buildings are checked through its API.
+    single<com.eventmap.server.domain.repository.VenueCatalog> {
+        val url = get<com.eventmap.server.config.AppConfig>().mapDataUrl
+        if (url.isBlank()) get<com.eventmap.server.domain.repository.VenueEditor>()
+        else com.eventmap.server.data.venue.HttpVenueCatalog(url)
+    }
     single<OrganizerRepository> { OrganizerRepositoryImpl() }
     single<UserRepository> { UserRepositoryImpl() }
     single<RefreshTokenRepository> { RefreshTokenRepositoryImpl() }

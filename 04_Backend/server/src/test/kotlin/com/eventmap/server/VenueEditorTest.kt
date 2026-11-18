@@ -87,7 +87,7 @@ class VenueEditorTest {
     }
     @Test fun apiAuthPublicationAndErrorsUseRealDatabase()=testApplication {
         val repo=DbVenueCatalog(database=database())
-        application { install(ContentNegotiation){json()};routing { adminVenueRoutes(repo,"test-key");venueRoutes(repo) } }
+        application { install(ContentNegotiation){json()};routing { adminConsoleRoutes();adminVenueRoutes(repo,"test-key");venueRoutes(repo) } }
         for(method in listOf(HttpMethod.Get,HttpMethod.Put,HttpMethod.Post)) {
             val suffix=when(method){HttpMethod.Put->"/$id/draft";HttpMethod.Post->"/$id/publications";else->"/$id"}
             assertEquals(HttpStatusCode.Forbidden,client.request("/admin/api/venues$suffix"){this.method=method}.status)

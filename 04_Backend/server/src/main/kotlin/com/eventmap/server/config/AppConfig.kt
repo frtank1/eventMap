@@ -19,6 +19,9 @@ data class AppConfig(
     // Пусто = anyHost — допустимо только в dev.
     val corsHosts: List<String> = env("CORS_HOSTS", "")
         .split(",").map { it.trim() }.filter { it.isNotEmpty() },
+    // Отдельный сервис данных карты (05_Docs/SERVICES_ARCHITECTURE_2026-11-18.md). Пусто = он работает
+    // в этом же процессе. Задан = здания проверяются через его API, а его маршруты здесь не поднимаются.
+    val mapDataUrl: String = env("MAPDATA_URL", "").trimEnd('/'),
 
     // Публичный базовый URL сервиса — для ссылок фолбэк-хранилища медиа (V10).
     // Render подставляет RENDER_EXTERNAL_URL автоматически; локально — localhost.
