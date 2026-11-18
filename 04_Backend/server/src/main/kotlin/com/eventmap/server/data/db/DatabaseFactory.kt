@@ -14,6 +14,11 @@ object DatabaseFactory {
             password = config.dbPassword
             driverClassName = "org.postgresql.Driver"
             maximumPoolSize = 6
+            // Idle connections are closed after 2 minutes, so a serverless database (Neon Free)
+            // can scale to zero between visits and stay within its free compute hours.
+            // The first query after a pause opens a new connection.
+            minimumIdle = 0
+            idleTimeout = 120_000
         }
         val dataSource = HikariDataSource(hikari)
 

@@ -51,7 +51,7 @@ feature/* → (PR) → staging → (проверил) → main
 | Переменная | Назначение | Источник |
 |-----------|-----------|----------|
 | `APP_ENV` | `dev` / `staging` / `prod` | render.yaml |
-| `DATABASE_URL` | `postgres://user:pass@host:port/db` | из базы (Render подставляет) |
+| `DATABASE_URL` | `postgres://user:pass@host:port/db?sslmode=require` | вручную: строка Neon Free (с 18.11.2026 вместо платной базы Render) |
 | `JWT_SECRET` | секрет JWT | генерируется |
 | `ADMIN_KEY` | админ-операции | генерируется |
 | `CORS_HOSTS` | домены фронта через запятую | вручную |
