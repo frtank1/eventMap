@@ -53,8 +53,16 @@ internal fun CuratedEvent.toCityEvent(nowMs: Long): CityEvent? {
     val start = isoToEpochMs(startAt) ?: return null
     val end = endAt?.let(::isoToEpochMs) ?: (start + 3 * HOUR_MS)
     if (end <= nowMs) return null
-    return CityEvent(id = id, lat = lat, lng = lng, title = title.take(120), category = category,
+    return CityEvent(id = id, lat = lat, lng = lng, title = title.take(120), category = engineCategory(category),
         status = if (nowMs >= start) "live" else "soon", startAt = startAt, endAt = endAt.orEmpty(), visibility = "public")
+}
+
+/** Same mapping as the web shell (lib.js CATEGORIES.engine): theatre looks like music, exhibitions like finds. */
+internal fun engineCategory(category: String): String = when (category) {
+    "theatre" -> "music"
+    "art" -> "discovery"
+    "newyear", "kids", "education" -> "community"
+    else -> category
 }
 
 /** "5 декабря · 19:00" in Astana time. */

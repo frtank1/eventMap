@@ -78,3 +78,21 @@ test('a guest suggestion is checked like the server checks it',()=>{
   assert.equal(suggestEndpoint('http://localhost:8080'),'http://localhost:8080/events/suggestions');
   assert.equal(suggestEndpoint('http://evil.kz'),'');assert.equal(suggestEndpoint(''),'');
 });
+
+import {buildReport,REPORT_KINDS,apiEndpoint} from '../lib.js';
+test('a map report carries the point, what the map showed and the note, nothing else',()=>{
+  const place={lat:51.128,lng:71.43,title:'Здание',address:'ул. Достык, 5',buildingId:'osm:way:123'};
+  const {body}=buildReport({kind:'wrong_address',comment:' ул. Достык, 7 ',contact:'',website:''},place,'geo-v1-abc');
+  assert.deepEqual(body,{kind:'wrong_address',lat:51.128,lng:71.43,buildingId:'osm:way:123',placeTitle:'Здание',shownAddress:'ул. Достык, 5',comment:'ул. Достык, 7',dataRelease:'geo-v1-abc',website:''});
+  assert.ok(buildReport({kind:'wrong_address',comment:''},place).error,'the right address is required');
+  assert.ok(buildReport({kind:'other',comment:''},place).error);
+  assert.equal(buildReport({kind:'demolished',comment:''},place).body.kind,'demolished');
+  assert.ok(buildReport({kind:'nonsense'},place).error);assert.ok(buildReport({kind:'demolished'},{lat:43.2,lng:76.9}).error);
+  assert.equal(buildReport({kind:'demolished'},place,'../x').body.dataRelease,'');
+  assert.equal(REPORT_KINDS.length,6);
+  assert.equal(apiEndpoint('https://api.x.kz','map/reports'),'https://api.x.kz/map/reports');
+  // The organiser's address wins over the map's own label.
+  const now=Date.parse('2026-11-20T10:00:00+05:00');
+  assert.equal(buildSuggestion({title:'Т',category:'music',date:'2026-11-22',start:'12:00',where:'Двор за ТРЦ, вход с ул. Достык'},place,now).body.location.name,'Двор за ТРЦ, вход с ул. Достык');
+  assert.equal(buildSuggestion({title:'Т',category:'music',date:'2026-11-22',start:'12:00',where:'Атриум, 1 этаж'},{...place,title:'ТРЦ Хан Шатыр'},now).body.location.name,'ТРЦ Хан Шатыр · Атриум, 1 этаж');
+});

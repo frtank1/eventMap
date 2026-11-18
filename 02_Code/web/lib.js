@@ -123,14 +123,39 @@ export function buildSuggestion(form,place,now){
   if(contact.length>SUGGEST_LIMITS.contact)return {error:`Контакт — до ${SUGGEST_LIMITS.contact} символов`};
   const amount=form.price===''||form.price===undefined||form.price===null?0:Number(form.price);
   if(!Number.isInteger(amount)||amount<0||amount>SUGGEST_LIMITS.price)return {error:'Цена — целое число тенге'};
-  const name=clean(place.title)&&place.title!=='Точка на карте'?clean(place.title):clean(place.address)||'Точка на карте';
+  // What the organiser writes is the event's address; the map's own address is only a hint.
+  const where=clean(form.where).slice(0,200),named=['Точка на карте','Здание'].includes(place.title)?'':clean(place.title);
+  const name=where?(named&&!where.includes(named)?`${named} · ${where}`:where):named||clean(place.address)||'Точка на карте';
   return {body:{title,description,category:form.category,startAt:new Date(start).toISOString(),endAt:end===null?'':new Date(end).toISOString(),
     location:{lat:place.lat,lng:place.lng,name:name.slice(0,255)},
     ...(typeof place.buildingId==='string'&&place.buildingId?{buildingId:place.buildingId}:{}),
     price:amount>0?{type:'paid',amount,currency:'KZT'}:{type:'free',amount:0,currency:'KZT'},
     ...(url?{sourceUrl:url}:{}),...(contact?{contact}:{}),website:clean(form.website)}};
 }
-export function suggestEndpoint(apiBase){
+export function apiEndpoint(apiBase,path){
   try{const u=new URL(apiBase);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname)))return '';
-    return u.href.replace(/\/?$/,'/')+'events/suggestions';}catch{return '';}
+    return u.href.replace(/\/?$/,'/')+path;}catch{return '';}
+}
+export const suggestEndpoint=apiBase=>apiEndpoint(apiBase,'events/suggestions');
+
+// ---------- «Неточность на карте» (POST /map/reports) ----------
+export const REPORT_KINDS=Object.freeze([
+  ['wrong_address','Неверный адрес','Правильный адрес',true],
+  ['missing_building','Здания нет на карте','Что здесь стоит (необязательно)',false],
+  ['demolished','Здание снесено','Когда снесли, что сейчас на месте (необязательно)',false],
+  ['new_building','Новый дом или ЖК','Название и адрес (необязательно)',false],
+  ['wrong_entrance','Неверный вход','Где на самом деле вход (необязательно)',false],
+  ['other','Другое','Что не так',true],
+]);
+export function buildReport(form,place,release=''){
+  const kind=REPORT_KINDS.find(k=>k[0]===form.kind);if(!kind)return {error:'Выберите, что не так'};
+  if(!place||!Number.isFinite(place.lat)||!Number.isFinite(place.lng))return {error:'Выберите место на карте'};
+  if(place.lat<BOUNDS.south||place.lat>BOUNDS.north||place.lng<BOUNDS.west||place.lng>BOUNDS.east)return {error:'Пока принимаем сообщения только по Астане'};
+  const comment=clean(form.comment),contact=clean(form.contact);
+  if(kind[3]&&!comment)return {error:kind[0]==='wrong_address'?'Напишите правильный адрес':'Опишите, что не так'};
+  if(comment.length>1000)return {error:'Комментарий — до 1000 символов'};
+  if(contact.length>200)return {error:'Контакт — до 200 символов'};
+  return {body:{kind:kind[0],lat:place.lat,lng:place.lng,...(typeof place.buildingId==='string'&&place.buildingId?{buildingId:place.buildingId}:{}),
+    placeTitle:clean(place.title).slice(0,120),shownAddress:clean(place.address).slice(0,202),comment,...(contact?{contact}:{}),
+    dataRelease:/^[a-zA-Z0-9._-]{1,64}$/.test(release||'')?release:'',website:clean(form.website)}};
 }

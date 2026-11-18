@@ -25,6 +25,13 @@ for(const name of ['manifest.json','places-manifest.json']){
 }
 
 const config=JSON.parse(await readFile(path.join(here,'config.json'),'utf8'));
+// Date of the map data shown to visitors: the OSM snapshot behind addresses and places.
+try{
+  const geo=JSON.parse(await readFile(path.join(content,'places-manifest.json'),'utf8'));
+  const places=JSON.parse(await readFile(path.join(content,geo.places.file),'utf8'));
+  const stamp=String(places.timestamp||'').slice(0,10);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(stamp))config.mapData={osmDate:stamp,release:geo.release,heights:'НИПД РК (map.gov.kz)'};
+}catch{/* the shell simply omits the note */}
 config.covers={};
 for(const name of await readdir(path.join(here,'covers')).catch(()=>[])){
   const match=/^([a-z]+)\.(jpg|webp|png)$/.exec(name);if(!match||!CATEGORIES[match[1]])continue;

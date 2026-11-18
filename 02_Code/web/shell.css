@@ -35,7 +35,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--em-accent);outline-
 .em-field{display:flex;flex-direction:column;gap:4px;min-width:0;font:600 12px system-ui,sans-serif}.em-field small{font-weight:400;opacity:.7}
 .em-field input,.em-field select,.em-field textarea{width:100%;box-sizing:border-box;min-height:42px;padding:9px 11px;border-radius:12px;border:1px solid var(--em-line);background:#fff;color:var(--em-ink);font:400 16px system-ui,sans-serif}
 .em-field textarea{resize:vertical}
-.em-three{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px}
+.em-three{display:grid;grid-template-columns:1fr 1fr;gap:8px}.em-three>:first-child{grid-column:1/-1}
 .em-hp{position:absolute!important;left:-10000px;width:1px;height:1px;overflow:hidden}
 .em-error{margin:0;color:#b4231f;font:600 13px system-ui,sans-serif}.em-fine{margin:0;font-size:12px;opacity:.7}
 body.em-picking .em-suggest{display:none}

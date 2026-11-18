@@ -133,6 +133,9 @@ val appModule = module {
     factory { com.eventmap.server.domain.usecase.DeleteEventUseCase(get()) }
     factory { com.eventmap.server.domain.usecase.SuggestEventUseCase(get(), get()) }
     factory { com.eventmap.server.domain.usecase.ModerateEventUseCase(get()) }
+    single<com.eventmap.server.domain.repository.MapReportRepository> { com.eventmap.server.data.repository.MapReportRepositoryImpl() }
+    factory { com.eventmap.server.domain.usecase.SubmitMapReportUseCase(get()) }
+    factory { com.eventmap.server.domain.usecase.ResolveMapReportUseCase(get()) }
     factory { GetOrganizerUseCase(get()) }
     factory { GetOrganizerEventsUseCase(get()) }
     factory { RegisterUseCase(get()) }

@@ -862,3 +862,28 @@ by radius, address text or GPS. Legacy events remain venue=null.
 - `POST /admin/events/{id}/review` `{"decision":"approved|rejected","reason":"…"}` → `200` событие;
   `409 NOT_PENDING`, если решение уже принято; `422`, если событие перестало проходить проверку (например, уже прошло).
 - В консоли `/admin` раздел «Предложения событий».
+
+## `POST /map/reports` — «Неточность на карте» (V18, 18.11.2026)
+
+```json
+{"kind":"wrong_address","lat":51.128,"lng":71.43,"buildingId":"osm:way:123",
+ "placeTitle":"Здание","shownAddress":"ул. Достык, 5","comment":"ул. Достык, 7",
+ "contact":"@me","dataRelease":"geo-v1-…","website":""}
+```
+
+- `kind`: `wrong_address` · `missing_building` · `demolished` · `new_building` · `wrong_entrance` · `other`.
+  Для `wrong_address` и `other` нужен комментарий.
+- Ответ `202 {"status":"received"}`.
+- Только Астана; тело до 8 КБ; `website` — ловушка для ботов (ответ тот же, ничего не сохраняется).
+- Лимит: 10 сообщений в час с одного адреса, 500 в час на всех.
+- Одинаковое сообщение по тому же зданию или в пределах 15 м — одна запись. Больше 1000 открытых → `503`.
+- IP-адрес и идентификатор устройства не сохраняются. Контакт видит только модератор.
+
+Админка (`X-Admin-Key`):
+
+- `GET /admin/api/map-reports?status=open|fixed|rejected`;
+- `POST /admin/map-reports/{id}/resolve` `{"decision":"fixed|rejected","note":"…"}` → `200` или `409 NOT_OPEN`;
+- в консоли — раздел «Неточности карты».
+
+Исправление вносится в OpenStreetMap или в наш слой поправок (после юридической проверки) и
+попадает на карту со следующим обновлением данных. Данные 2ГИС не копируются.

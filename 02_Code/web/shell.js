@@ -2,7 +2,7 @@
 // plays on phones: it feeds the engine public events and reacts to taps.
 // The engine bundle itself is used unchanged, through its existing bridge.
 import {normalizeEvents,filterEvents,formatWhen,toCityEvent,isNight,themeFor,mapUrl,shareUrl,nearby,isLive,CATEGORIES,parseWeather,formatTemp,
-  buildSuggestion,suggestEndpoint,SUGGEST_LIMITS,ASTANA_OFFSET_MS} from './lib.js';
+  buildSuggestion,suggestEndpoint,apiEndpoint,buildReport,REPORT_KINDS,SUGGEST_LIMITS,ASTANA_OFFSET_MS} from './lib.js';
 
 const params=new URLSearchParams(location.search);
 const state={config:{},events:[],filter:'all',selected:null,covers:new Map(),coverFiles:{},demo:false,look:{phase:'auto',season:'auto',weather:'auto'},live:null};
@@ -94,12 +94,63 @@ function openPlace(place){
   const here=nearby(visible(),place.lat,place.lng);
   openSheet(place.title||'Место',box=>{
     const head=el('div','em-head');head.append(el('span','em-chip','Место'),el('h2','',place.title||'Точка на карте'));
-    if(place.address)head.append(el('p','em-where',place.address));
+    // Never a guessed address: when the map data has none, say so and offer 2GIS.
+    head.append(el('p','em-where',place.address||'Адрес не найден в данных карты'));
     box.append(head);
+    const tools=el('div','em-actions');tools.append(link('Открыть в 2ГИС',mapUrl(place)));
+    if(apiEndpoint(state.config.apiBase||'','map/reports')){const r=el('button','em-action','Неточность на карте');r.onclick=()=>openReport(place);tools.append(r);}
+    box.append(tools);
     if(here.length){const list=el('div','em-list');for(const e of here.slice(0,6)){const b=el('button','em-row');b.append(el('strong','',e.title),el('small','',formatWhen(e,now())));b.onclick=()=>openEvent(e.id);list.append(b);}box.append(list);}
     else box.append(el('p','em-text','Здесь пока нет событий.'));
     if(suggestApi()){const b=el('button','em-action em-primary','Предложить событие здесь');b.onclick=()=>openSuggest(place);box.append(b);}
     else if(state.config.suggestUrl)box.append(link('Предложить событие здесь',state.config.suggestUrl,'em-action em-primary'));
+  });
+}
+
+// ---------- «Неточность на карте»: what is wrong here → moderator queue ----------
+function openReport(place){
+  const endpoint=apiEndpoint(state.config.apiBase||'','map/reports');if(!endpoint)return;
+  openSheet('Неточность на карте',box=>{
+    box.append(el('h2','em-look-title','Неточность на карте'),el('p','em-where',[place.title&&place.title!=='Точка на карте'?place.title:'',place.address].filter(Boolean).join(' · ')||'Точка на карте'));
+    const form=el('form','em-form');form.noValidate=true;
+    const kinds=el('div','em-seg');kinds.setAttribute('role','radiogroup');kinds.setAttribute('aria-label','Что не так');
+    const comment=el('textarea');comment.name='comment';comment.rows=3;comment.maxLength=1000;
+    const commentLabel=el('span','','Комментарий');
+    let kind='';
+    for(const [key,label,hint] of REPORT_KINDS){
+      const b=el('button','em-chipbtn',label);b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-checked','false');
+      b.onclick=()=>{kind=key;commentLabel.textContent=hint;for(const x of kinds.children){x.setAttribute('aria-checked',String(x===b));x.setAttribute('aria-pressed',String(x===b));}};
+      kinds.append(b);
+    }
+    const commentField=el('label','em-field');commentField.append(commentLabel,comment);
+    const contact=el('input');contact.name='contact';contact.maxLength=200;contact.autocomplete='off';
+    const contactField=el('label','em-field');contactField.append(el('span','','Как с вами связаться'),contact,el('small','','Необязательно. Видит только модератор.'));
+    const trap=el('label','em-hp');trap.setAttribute('aria-hidden','true');const hp=el('input');hp.name='website';hp.tabIndex=-1;hp.autocomplete='off';trap.append('Сайт',hp);
+    const error=el('p','em-error');error.setAttribute('role','alert');error.hidden=true;
+    const submit=el('button','em-action em-primary','Отправить');submit.type='submit';
+    form.append(el('p','em-look-label','Что не так'),kinds,commentField,contactField,trap,error,submit,
+      el('p','em-fine','Исправления вносим в данные карты (OpenStreetMap) после проверки. Данные чужих карт не копируем.'));
+    let sending=false;const fail=t=>{error.textContent=t;error.hidden=false;};
+    form.oninput=()=>{error.hidden=true;};kinds.addEventListener('click',()=>{error.hidden=true;});
+    form.onsubmit=async ev=>{
+      ev.preventDefault();if(sending)return;error.hidden=true;
+      const release=(()=>{try{return engine()?.stats?.()?.geographyRelease||'';}catch{return '';}})();
+      const r=buildReport({kind,comment:comment.value,contact:contact.value,website:hp.value},place,release);if(r.error){fail(r.error);return;}
+      sending=true;submit.disabled=true;submit.textContent='Отправляем…';
+      const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),15000);
+      try{
+        const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r.body),credentials:'omit',cache:'no-store',signal:ctl.signal});
+        if(res.status===202){
+          const thanks=el('div','em-head'),done=el('button','em-action em-primary','Готово');done.onclick=closeSheet;
+          thanks.append(el('h2','','Спасибо!'),el('p','em-text','Сообщение у модератора. Исправление появится с обновлением карты.'),done);
+          form.replaceWith(thanks);done.focus({preventScroll:true});return;
+        }
+        let message='';try{message=(await res.json())?.error?.message||'';}catch{/* not JSON */}
+        fail(res.status===429?'Слишком много сообщений подряд. Попробуйте через час.':message||'Не удалось отправить. Попробуйте позже.');
+      }catch{fail('Нет связи с сервером. Попробуйте ещё раз.');}
+      finally{clearTimeout(timer);sending=false;submit.disabled=false;submit.textContent='Отправить';}
+    };
+    box.append(form);
   });
 }
 
@@ -133,6 +184,7 @@ function openSuggest(place){
     const error=el('p','em-error');error.setAttribute('role','alert');error.hidden=true;
     const submit=el('button','em-action em-primary','Отправить на проверку');submit.type='submit';
     form.append(field('Название',input('title','text',{maxLength:SUGGEST_LIMITS.title,required:true,autocomplete:'off'})),field('Категория',category),times,
+      field('Адрес или ориентир',input('where','text',{maxLength:200,autocomplete:'off',placeholder:named||place.address||'Например: ул. Достык, 5, вход со двора'}),'Если пусто — подпись места на карте.'),
       field('Описание',input('description','textarea',{maxLength:SUGGEST_LIMITS.description,rows:3}),'Что будет, для кого, нужна ли регистрация'),
       field('Ссылка на анонс',input('url','url',{maxLength:SUGGEST_LIMITS.url,placeholder:'https://…',inputMode:'url'})),
       field('Цена, ₸',input('price','number',{min:0,step:100,placeholder:'Бесплатно',inputMode:'numeric'})),
@@ -140,6 +192,7 @@ function openSuggest(place){
       trap,error,submit,el('p','em-fine','Событие появится на карте после проверки модератором.'));
     let sending=false;
     const fail=text=>{error.textContent=text;error.hidden=false;};
+    form.oninput=()=>{error.hidden=true;};
     form.onsubmit=async ev=>{
       ev.preventDefault();if(sending)return;error.hidden=true;
       const r=buildSuggestion(Object.fromEntries(new FormData(form)),place,now());if(r.error){fail(r.error);return;}
@@ -190,6 +243,8 @@ function openLook(){
     box.append(el('p','em-look-label','Мероприятие'),demo,el('p','em-note','Демо-сцена — вымышленный концерт для показа возможностей, не настоящее событие.'));
     const live=state.live?` Сейчас в Астане ${[formatTemp(state.live.temp),label('weather',state.live.kind).toLowerCase()].filter(Boolean).join(', ')}.`:'';
     box.append(el('p','em-note',`«Авто» — по часам, календарю и реальной погоде в Астане.${live}${state.config.weatherCredit?` Погода: ${state.config.weatherCredit}.`:''}`));
+    const data=state.config.mapData;
+    if(data?.osmDate)box.append(el('p','em-fine',`Данные карты: © участники OpenStreetMap на ${data.osmDate.split('-').reverse().join('.')}${data.heights?`, этажность — ${data.heights}`:''}.`));
   });
 }
 
