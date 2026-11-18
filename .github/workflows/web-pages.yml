@@ -1,0 +1,62 @@
+name: Web — publish to GitHub Pages
+
+# Runs only by hand (Actions → "Web — publish to GitHub Pages" → Run workflow):
+# publishing the public site is the owner's decision. One-time setup in
+# 05_Docs/FIRST_VERSION_2026-11-19.md (Settings → Pages → Source: GitHub Actions).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pages address
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 02_Code/game-city/package-lock.json
+
+      - name: Engine build (browser bundle)
+        working-directory: 02_Code/game-city
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build -- --preview-only
+
+      - name: Web tests + build
+        working-directory: 02_Code/web
+        env:
+          EVENTMAP_API_BASE: ${{ vars.EVENTMAP_API_BASE || 'https://eventmap-guo1.onrender.com' }}
+          EVENTMAP_SITE_URL: ${{ vars.EVENTMAP_SITE_URL || steps.pages.outputs.base_url }}
+        run: |
+          npm test
+          node build.mjs
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: 02_Code/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -25,6 +25,8 @@ for(const name of ['manifest.json','places-manifest.json']){
 }
 
 const config=JSON.parse(await readFile(path.join(here,'config.json'),'utf8'));
+// Hosting sets its own address and API without editing config.json (CI: .github/workflows/web-pages.yml).
+for(const [key,name] of [['apiBase','EVENTMAP_API_BASE'],['siteUrl','EVENTMAP_SITE_URL']])if(process.env[name]?.trim())config[key]=process.env[name].trim();
 // Date of the map data shown to visitors: the OSM snapshot behind addresses and places.
 try{
   const geo=JSON.parse(await readFile(path.join(content,'places-manifest.json'),'utf8'));

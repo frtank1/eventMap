@@ -17,7 +17,10 @@
 cd 04_Backend/server
 docker compose up --build      # поднимет Postgres + бэк на localhost:8080
 ```
-В CI (`.github/workflows/ci.yml`) на каждый push гоняются `./gradlew build` (тесты).
+В CI (`.github/workflows/ci.yml`) на каждый push в `main`/`master`/`codex/**`/`feature/**` и на PR:
+`./gradlew build` (тесты), проверка миграций и смоук сервера на настоящем PostgreSQL
+(`.github/scripts/server-smoke.sh`), JVM-тесты приложения, debug-APK (артефакт), сборка веба (артефакт).
+Публикация веба на GitHub Pages — вручную (`web-pages.yml`). Первая версия: `05_Docs/FIRST_VERSION_2026-11-19.md`.
 
 ### staging / prod — Render (Blueprint)
 Вся инфраструктура описана в `render.yaml` в корне репо (Infrastructure as Code):

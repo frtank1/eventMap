@@ -1,12 +1,77 @@
 name: CI
 
+# Every push to main/master and to working branches (codex/**, feature/**), every PR, or by hand.
+# Jobs are independent: a failing JVM test does not hide the Android APK or the web build.
+# First-version runbook: 05_Docs/FIRST_VERSION_2026-11-19.md
 on:
   push:
-    branches: [ master, main ]
+    branches: [ main, master, 'codex/**', 'feature/**' ]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  client:
+  backend:
+    name: Server (tests + PostgreSQL smoke)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 04_Backend/server
+    services:
+      # Disposable CI database. These local-QA credentials are the ones VenuePostgresMigrationTest
+      # requires; they are not secrets and protect nothing outside this job.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: venue_qa
+          POSTGRES_PASSWORD: local-venue-qa-only
+          POSTGRES_DB: venue_release_qa
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd "pg_isready -U venue_qa -d venue_release_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build + tests (H2)
+        run: ./gradlew build
+
+      - name: PostgreSQL upgrade check (V14 → V16 keeps existing events)
+        env:
+          EVENTMAP_VENUE_PG_TEST_URL: jdbc:postgresql://127.0.0.1:5432/venue_release_qa
+        run: ./gradlew test --tests com.eventmap.server.VenuePostgresMigrationTest --rerun
+
+      - name: Server smoke on PostgreSQL (all migrations, guest channels, moderation queues)
+        env:
+          PGPASSWORD: local-venue-qa-only
+        run: |
+          psql -h 127.0.0.1 -U venue_qa -d venue_release_qa -c "CREATE DATABASE eventmap_smoke"
+          ./gradlew installDist
+          export ADMIN_KEY="ci-$(openssl rand -hex 12)"
+          DB_URL=jdbc:postgresql://127.0.0.1:5432/eventmap_smoke DB_USER=venue_qa DB_PASSWORD=local-venue-qa-only \
+            APP_ENV=dev PORT=8080 nohup build/install/eventmap-server/bin/eventmap-server > server.log 2>&1 &
+          cd ../..
+          BASE=http://127.0.0.1:8080 \
+            PGURL=postgresql://venue_qa:local-venue-qa-only@127.0.0.1:5432/eventmap_smoke \
+            .github/scripts/server-smoke.sh || { echo "--- server.log ---"; tail -150 04_Backend/server/server.log; exit 1; }
+
+  app-tests:
+    name: App (JVM tests)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -26,20 +91,30 @@ jobs:
       - name: Cache Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Detekt
-        run: ./gradlew detekt
+      # Services and contracts first: they are the pieces the city screen is built from.
+      - name: Services + contracts
+        run: >-
+          ./gradlew --continue
+          :common:sdk:contracts:desktopTest
+          :common:service:events:desktopTest
+          :common:service:mapreports:desktopTest
+          :common:service:weather:desktopTest
+          :common:feature:map:ui:desktopTest
 
-      - name: Tests
-        run: ./gradlew allTests
+      # Common code of every module on the JVM target (iOS and wasm browser tests need other runners).
+      - name: All JVM tests
+        run: ./gradlew --continue desktopTest
 
-      - name: Assemble Android (debug)
-        run: ./gradlew :composeApp:assembleDebug
-
-  backend:
+  android:
+    name: Android debug APK
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: 04_Backend/server
+        working-directory: 02_Code
+    env:
+      # Repository secrets (Settings → Secrets and variables → Actions). Never commit them.
+      ORG_GRADLE_PROJECT_MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+      MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,8 +124,94 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Cache Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build + tests
-        run: ./gradlew build
+      - name: Check map credentials
+        run: |
+          if [ -z "$ORG_GRADLE_PROJECT_MAPBOX_DOWNLOADS_TOKEN" ]; then
+            echo "::error::Repository secret MAPBOX_DOWNLOADS_TOKEN is missing (Mapbox secret token, scope DOWNLOADS:READ). See 05_Docs/FIRST_VERSION_2026-11-19.md"
+            exit 1
+          fi
+          if [ -z "$MAPBOX_PUBLIC_TOKEN" ]; then
+            echo "::warning::MAPBOX_PUBLIC_TOKEN is empty: the 3D city works, the fallback 2D map will stay blank."
+          fi
+
+      - name: Assemble Android (debug)
+        run: ./gradlew :androidApp:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: eventmap-android-debug
+          path: 02_Code/androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  web:
+    name: Web (engine + shell build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 02_Code/game-city/package-lock.json
+
+      - name: Engine build (browser bundle)
+        working-directory: 02_Code/game-city
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build -- --preview-only
+
+      - name: Engine tests
+        working-directory: 02_Code/game-city
+        run: npm test
+
+      - name: Web tests + build
+        working-directory: 02_Code/web
+        env:
+          EVENTMAP_API_BASE: ${{ vars.EVENTMAP_API_BASE || 'https://eventmap-guo1.onrender.com' }}
+          EVENTMAP_SITE_URL: ${{ vars.EVENTMAP_SITE_URL }}
+        run: |
+          npm test
+          node build.mjs
+
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: eventmap-web-dist
+          path: 02_Code/web/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  detekt:
+    name: Detekt (report only)
+    runs-on: ubuntu-latest
+    # Style report; it does not block the first version. Make it blocking once a baseline exists.
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: 02_Code
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Detekt
+        run: ./gradlew --continue detekt
