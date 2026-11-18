@@ -149,12 +149,36 @@ class EventChannelsTest {
         val published = repo.search(EventQuery()).single()
         assertEquals("published", published.moderationStatus); assertNotNull(published.reviewedAtMs)
         assertFalse(Json.encodeToString(published.toDto()).contains("@guest"))
+        assertNull(repo.byId(queued.id)!!.contact, "the guest contact is erased once the moderator decides")
 
         assertEquals(HttpStatusCode.Accepted, send(suggestion(title = "Второе предложение")).status)
         val second = repo.byModeration("pending").single()
         assertEquals(HttpStatusCode.OK, review(second.id, "rejected").status)
         assertEquals(1, repo.search(EventQuery()).size)
         assertEquals("rejected", repo.byId(second.id)!!.moderationStatus)
+    }
+
+    @Test fun editorialImportPublishesWithSourceAndUpdatesById() = runTest {
+        val repo = EventRepositoryImpl(database())
+        val import = EditorialImportUseCase(repo)
+        val start = soon.toString()
+        fun row(id: String, url: String = "https://sxodim.com/astana/event/$id", price: String = "", startAt: String = start) =
+            CuratedRow(id, "Концерт $id", "music", 51.128, 71.43, startAt, place = "Филармония", address = "ул. Кенесары, 32", price = price, url = url, source = "sxodim.com")
+        val first = import(listOf(row("a1", price = "от 2 500 ₸"), row("a2", price = "Бесплатно"), row("a3"),
+            row("no-url", url = ""), row("bad id!"), row("old", startAt = "2020-01-01T19:00:00+05:00")))
+        assertEquals(3, first.created); assertEquals(0, first.updated)
+        assertEquals(setOf("no-url", "bad id!", "old"), first.skipped.map { it.first }.toSet())
+        val published = repo.search(EventQuery()).associateBy { it.externalId }
+        val a1 = published.getValue("editorial:a1")
+        assertEquals("editorial", a1.sourceType); assertEquals("published", a1.moderationStatus); assertNull(a1.organizerId)
+        assertEquals(Money("paid", 2500), a1.price); assertEquals("Филармония · ул. Кенесары, 32", a1.location.name)
+        assertEquals(Money("free", 0), published.getValue("editorial:a2").price)
+        assertEquals("unknown", published.getValue("editorial:a3").price.type, "no price text: see the source")
+        assertNotNull(draft().copy(price = Money("unknown", 0)).validationError(), "only editorial picks may have an unknown price")
+        val again = import(listOf(row("a1", price = "от 3 000 ₸")))
+        assertEquals(0, again.created); assertEquals(1, again.updated)
+        assertEquals(3, repo.search(EventQuery()).size, "re-import never duplicates")
+        assertEquals(3000, repo.byExternalId("editorial:a1")!!.price.amount)
     }
 
     @Test fun limiterCountsPerClientAndForTheWholeEndpoint() {

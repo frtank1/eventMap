@@ -180,6 +180,7 @@ fun GameCityContent(
             val nowText = live?.let { w -> listOf(formatTemp(w.tempC), when (w.kind) { "cloudy" -> "облачно"; "rain" -> "дождь"; "snow" -> "снег"; else -> "ясно" }).filter { it.isNotEmpty() }.joinToString(", ") }
             Text("«Авто» — по часам, календарю и реальной погоде в Астане." + (nowText?.let { " Сейчас: $it." } ?: "") + " Погода: ${weatherService.credit}.",style=MaterialTheme.typography.bodySmall)
             if (osmDate.isNotEmpty()) Text("Данные карты: © участники OpenStreetMap на $osmDate, этажность — НИПД РК (map.gov.kz).",style=MaterialTheme.typography.bodySmall)
+            Text("О данных: для карты аккаунт не нужен. В формах «Предложить событие» и «Неточность на карте» контакт необязателен, его видит только модератор, и он удаляется после решения. IP-адрес и идентификатор устройства не сохраняются.",style=MaterialTheme.typography.bodySmall)
             TextButton(onClick={updateRevision++;fetchRevision++;options=false}) { Text("Обновить карту и события") }
             Text("Персонаж пока настраивается локально. Передача местоположения друзьям здесь не включена.",style=MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(20.dp))
@@ -248,6 +249,9 @@ fun GameCityContent(
     }
 }
 
+/** Shown under every form that can carry a contact; mirrors the web privacy page. */
+private const val CONSENT_NOTE = "Отправляя форму с контактом, вы соглашаетесь на его обработку для ответа модератора. Согласие можно отозвать — контакт удалят."
+
 /** «Неточность на карте»: kind, note, optional contact. The service checks and sends it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -274,7 +278,7 @@ private fun MapReportForm(place: PlaceInfo, onSubmit: suspend (MapReportDraft) -
         OutlinedTextField(comment, { comment = it.take(1000); message = null }, label = { Text(kind?.hint ?: "Комментарий") },
             modifier=Modifier.fillMaxWidth(), minLines = 2)
         OutlinedTextField(contact, { contact = it.take(200) }, label = { Text("Как с вами связаться") },
-            supportingText = { Text("Необязательно. Видит только модератор.") }, singleLine = true, modifier=Modifier.fillMaxWidth())
+            supportingText = { Text("Необязательно. Видит только модератор; удаляется после его решения.") }, singleLine = true, modifier=Modifier.fillMaxWidth())
         message?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         Button(enabled = !sending, onClick = {
             sending = true
@@ -289,6 +293,7 @@ private fun MapReportForm(place: PlaceInfo, onSubmit: suspend (MapReportDraft) -
             }
         }, modifier=Modifier.fillMaxWidth()) { Text(if (sending) "Отправляем…" else "Отправить") }
         Text("Исправления вносим в данные карты (OpenStreetMap) после проверки. Данные чужих карт не копируем.",style=MaterialTheme.typography.bodySmall)
+        Text(CONSENT_NOTE,style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -337,7 +342,7 @@ private fun SuggestEventForm(place: PlaceInfo, todayAstana: String, onSubmit: su
         OutlinedTextField(price, { price = it.filter(Char::isDigit).take(8) }, label = { Text("Цена, ₸ (пусто — бесплатно)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier=Modifier.fillMaxWidth())
         OutlinedTextField(contact, { contact = it.take(200) }, label = { Text("Как с вами связаться") },
-            supportingText = { Text("Необязательно. Видит только модератор, на карте не показывается.") }, singleLine = true, modifier=Modifier.fillMaxWidth())
+            supportingText = { Text("Необязательно. Видит только модератор, на карте не показывается; удаляется после его решения.") }, singleLine = true, modifier=Modifier.fillMaxWidth())
         message?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         Button(enabled = !sending, onClick = {
             sending = true
@@ -352,6 +357,7 @@ private fun SuggestEventForm(place: PlaceInfo, todayAstana: String, onSubmit: su
             }
         }, modifier=Modifier.fillMaxWidth()) { Text(if (sending) "Отправляем…" else "Отправить на проверку") }
         Text("Событие появится на карте после проверки модератором.",style=MaterialTheme.typography.bodySmall)
+        Text(CONSENT_NOTE,style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(20.dp))
     }
 }

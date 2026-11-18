@@ -58,11 +58,13 @@ import com.eventmap.base_screen.RequestErrorBanner
 // =====================================================================
 
 /** D1c CTA states */
-enum class ReelCta { Going, Buy, ImHere, TooFar }
+enum class ReelCta { Going, Buy, ImHere, TooFar, Source }
 
 fun ctaFor(event: EventDetail, distanceM: Int?): ReelCta = when {
     event.statusEnum() == EventStatus.Live ->
         if (distanceM != null && distanceM <= 300) ReelCta.ImHere else ReelCta.TooFar
+    // Editorial picks are sold by their source, so never offer a purchase here.
+    event.isEditorial -> ReelCta.Source
     !event.price.isFree -> ReelCta.Buy
     else -> ReelCta.Going
 }
@@ -177,6 +179,7 @@ private fun ReelPage(
     var bellEnabled by remember { mutableStateOf(false) }
     var showBellToast by remember { mutableStateOf(false) }
     val cta = ctaFor(event, distanceM)
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     // Системный шаринг (Android chooser / iOS activity sheet)
     val share = remember { org.koin.mp.KoinPlatform.getKoin().get<com.eventmap.core.platform.share.ShareService>() }
     // Локальные напоминания: колокольчик D11 = «напомнить за час»
@@ -366,6 +369,7 @@ private fun ReelPage(
             distanceM = distanceM,
             onCta = {
                 when {
+                    it == ReelCta.Source -> event.sourceUrl?.takeIf { url -> url.startsWith("https://") }?.let { url -> uriHandler.openUri(url) }
                     event.joinPolicy == "approval" -> onJoin()
                     it == ReelCta.Buy -> onPurchase()
                     else -> onAttend()
@@ -555,6 +559,7 @@ private fun CtaBlock(
         ReelCta.Going -> "🙋 Приду"
         ReelCta.Buy -> "🎟️ Купить · ${event.price.label()}"
         ReelCta.ImHere, ReelCta.TooFar -> "📍 Я тоже здесь"
+        ReelCta.Source -> "↗ Подробнее у источника"
     }
 
     Column(modifier.fillMaxWidth()) {
@@ -587,6 +592,7 @@ private fun CtaBlock(
                 ?: "включи геолокацию, чтобы отметиться"
             ReelCta.Buy -> "билет = автоматически в списке «идут» · можно купить друзьям"
             ReelCta.Going -> "попадёшь в список «идут» · напомним к старту"
+            ReelCta.Source -> "детали и билеты — на ${event.sourceName?.takeIf { n -> n.isNotBlank() } ?: "сайте источника"}"
         }
         Text(
             hint,

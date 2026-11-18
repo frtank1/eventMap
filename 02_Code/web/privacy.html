@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>О данных и конфиденциальности · EventMap</title>
+<style>
+body{margin:0;background:#fffaf0;color:#17263a;font:16px/1.55 system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:28px 0 8px}
+p,li{margin:6px 0}ul{padding-left:20px}a{color:#5b3fd6}.muted{color:#5b6778;font-size:14px}
+.box{background:#fff;border:1px solid #17263a1f;border-radius:14px;padding:12px 16px;margin:12px 0}
+.warn{background:#fff3e6;border-color:#e5b371}
+</style>
+</head>
+<body><main>
+<p class="muted"><a href="./">← К карте</a></p>
+<h1>О данных и конфиденциальности</h1>
+<p class="muted">Редакция от {{UPDATED}}. Касается публичной карты EventMap: сайта и 3D-карты в приложении.</p>
+{{OPERATOR_BLOCK}}
+
+<h2>Что мы получаем, когда вы ничего не заполняете</h2>
+<ul>
+<li>Ничего о вас. Аккаунт для карты не нужен, мы не ставим cookie и не подключаем счётчики посещений.</li>
+<li>Выбранные время суток, сезон и погода, а также кэш картографической основы (до 32 МБ, не дольше недели) хранятся только в вашем браузере (localStorage и IndexedDB) и никуда не отправляются.</li>
+<li>Погода приходит с Open-Meteo, картографическая основа — с OpenFreeMap. Ваш браузер обращается к ним напрямую, как к любому сайту, и они видят ваш IP-адрес.</li>
+</ul>
+
+<h2>«Предложить событие» и «Неточность на карте»</h2>
+<ul>
+<li><b>Что отправляется:</b> то, что вы написали в форме, и точка на карте. Предложенное событие после проверки модератором становится публичным: название, время, место, описание, ссылка.</li>
+<li><b>Контакт</b> (телефон, почта или ник) указывать необязательно. Его видит только модератор, чтобы уточнить детали. На карте он не показывается и <b>удаляется, как только модератор принимает решение</b>.</li>
+<li><b>IP-адрес и идентификатор устройства мы не храним.</b> Чтобы защититься от спама, сервер держит в памяти обезличенный отпечаток адреса не дольше часа и не записывает его.</li>
+<li>Отправляя форму с контактом, вы соглашаетесь на его обработку для этой цели. Согласие можно отозвать письмом (см. ниже), и контакт удалят.</li>
+</ul>
+
+<h2>Где хранятся данные</h2>
+<p>{{STORAGE}}</p>
+
+<h2>Откуда данные карты</h2>
+<ul>
+<li>Здания, улицы, адреса и входы: © участники <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a>, лицензия ODbL. Снимок данных: {{OSM_DATE}}.</li>
+<li>Картографическая основа: <a href="https://openfreemap.org" rel="noopener">OpenFreeMap</a> и OpenMapTiles.</li>
+<li>Этажность зданий: Национальная инфраструктура пространственных данных РК (<a href="https://map.gov.kz" rel="noopener">map.gov.kz</a>).</li>
+<li>Погода: <a href="https://open-meteo.com" rel="noopener">Open-Meteo.com</a>, CC BY 4.0.</li>
+<li>Подборка событий: у каждого события указан источник анонса со ссылкой. Билеты продаёт источник, а не мы.</li>
+<li>Адрес мы не угадываем. Если в данных карты адреса нет, так и пишем.</li>
+</ul>
+
+<h2>Если что-то не так</h2>
+<p>Ошибку на карте можно отправить прямо с карты: «Неточность на карте». По вопросам данных, удаления и отзыва согласия: {{CONTACT}}.</p>
+</main></body></html>

@@ -5,6 +5,11 @@
   "siteUrl": "",
   "suggestUrl": "",
   "apiBase": "",
+  "operator": {
+    "name": "",
+    "email": "",
+    "storage": ""
+  },
   "apiEvents": "",
   "theme": "auto",
   "demoEvents": true,

@@ -107,6 +107,9 @@ function openPlace(place){
   });
 }
 
+// Consent line under every form that can carry a contact (privacy.html is built from config.operator).
+function privacyNote(){const p=el('p','em-fine','Отправляя форму с контактом, вы соглашаетесь на его обработку для ответа модератора. ');const a=link('О данных и конфиденциальности','privacy.html','');a.target='_blank';p.append(a);return p;}
+
 // ---------- «Неточность на карте»: what is wrong here → moderator queue ----------
 function openReport(place){
   const endpoint=apiEndpoint(state.config.apiBase||'','map/reports');if(!endpoint)return;
@@ -124,12 +127,12 @@ function openReport(place){
     }
     const commentField=el('label','em-field');commentField.append(commentLabel,comment);
     const contact=el('input');contact.name='contact';contact.maxLength=200;contact.autocomplete='off';
-    const contactField=el('label','em-field');contactField.append(el('span','','Как с вами связаться'),contact,el('small','','Необязательно. Видит только модератор.'));
+    const contactField=el('label','em-field');contactField.append(el('span','','Как с вами связаться'),contact,el('small','','Необязательно. Видит только модератор; удаляется после его решения.'));
     const trap=el('label','em-hp');trap.setAttribute('aria-hidden','true');const hp=el('input');hp.name='website';hp.tabIndex=-1;hp.autocomplete='off';trap.append('Сайт',hp);
     const error=el('p','em-error');error.setAttribute('role','alert');error.hidden=true;
     const submit=el('button','em-action em-primary','Отправить');submit.type='submit';
     form.append(el('p','em-look-label','Что не так'),kinds,commentField,contactField,trap,error,submit,
-      el('p','em-fine','Исправления вносим в данные карты (OpenStreetMap) после проверки. Данные чужих карт не копируем.'));
+      el('p','em-fine','Исправления вносим в данные карты (OpenStreetMap) после проверки. Данные чужих карт не копируем.'),privacyNote());
     let sending=false;const fail=t=>{error.textContent=t;error.hidden=false;};
     form.oninput=()=>{error.hidden=true;};kinds.addEventListener('click',()=>{error.hidden=true;});
     form.onsubmit=async ev=>{
@@ -188,8 +191,8 @@ function openSuggest(place){
       field('Описание',input('description','textarea',{maxLength:SUGGEST_LIMITS.description,rows:3}),'Что будет, для кого, нужна ли регистрация'),
       field('Ссылка на анонс',input('url','url',{maxLength:SUGGEST_LIMITS.url,placeholder:'https://…',inputMode:'url'})),
       field('Цена, ₸',input('price','number',{min:0,step:100,placeholder:'Бесплатно',inputMode:'numeric'})),
-      field('Как с вами связаться',input('contact','text',{maxLength:SUGGEST_LIMITS.contact,autocomplete:'off'}),'Необязательно. Видит только модератор, на карте не показывается.'),
-      trap,error,submit,el('p','em-fine','Событие появится на карте после проверки модератором.'));
+      field('Как с вами связаться',input('contact','text',{maxLength:SUGGEST_LIMITS.contact,autocomplete:'off'}),'Необязательно. Видит только модератор, на карте не показывается; удаляется после его решения.'),
+      trap,error,submit,el('p','em-fine','Событие появится на карте после проверки модератором.'),privacyNote());
     let sending=false;
     const fail=text=>{error.textContent=text;error.hidden=false;};
     form.oninput=()=>{error.hidden=true;};
@@ -245,6 +248,7 @@ function openLook(){
     box.append(el('p','em-note',`«Авто» — по часам, календарю и реальной погоде в Астане.${live}${state.config.weatherCredit?` Погода: ${state.config.weatherCredit}.`:''}`));
     const data=state.config.mapData;
     if(data?.osmDate)box.append(el('p','em-fine',`Данные карты: © участники OpenStreetMap на ${data.osmDate.split('-').reverse().join('.')}${data.heights?`, этажность — ${data.heights}`:''}.`));
+    const about=link('О данных и конфиденциальности','privacy.html','em-linkbtn');about.target='_blank';box.append(about);
   });
 }
 

@@ -264,13 +264,14 @@ private fun EventDetail.toMapEvent(): MapEvent = MapEvent(
     title = title,
     subtitle = description.ifBlank { category },
     timeLabel = if (status == "live") "Идёт сейчас" else "Скоро",
-    priceLabel = if (price.isFree) "Бесплатно" else "${price.amount} ${price.currency}",
+    priceLabel = price.label(),
     distanceKm = 0.0,
     isFree = price.isFree,
     watching = liveViewers,
     kind = kind,
     confirmationCount = confirmationCount,
     interestCount = interestCount,
+    isEditorial = isEditorial,
 )
 
 private fun categoryToEnum(c: String): EventCategory = when (c) {

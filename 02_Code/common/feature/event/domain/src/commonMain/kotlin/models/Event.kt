@@ -13,12 +13,16 @@ data class EventLocation(
 
 @Serializable
 data class EventPrice(
-    val type: String = "free",          // free | paid
+    val type: String = "free",          // free | paid | unknown (editorial pick: the price is at the source)
     val amount: Int = 0,
     val currency: String = "KZT",
 ) {
     val isFree: Boolean get() = type == "free"
-    fun label(): String = if (isFree) "Бесплатно" else "$amount $currency"
+    fun label(): String = when {
+        isFree -> "Бесплатно"
+        type == "unknown" -> "Цена у источника"
+        else -> "$amount $currency"
+    }
 }
 
 /** «N друзей уже там» (GET /events/{id}/friends-going) */
@@ -58,7 +62,12 @@ data class EventDetail(
     val confirmationCount: Int = 0,
     val interestCount: Int = 0,
     val venue: EventVenue? = null,
+    // V17: where an editorial pick was announced. Such events are not sold here.
+    val sourceUrl: String? = null,
+    val sourceName: String? = null,
 ) {
+    /** Curated pick with a link: details and tickets are at the source, never a purchase here. */
+    val isEditorial: Boolean get() = sourceType == "editorial" && !sourceUrl.isNullOrBlank()
     fun statusEnum(): EventStatus = when (status) {
         "live" -> EventStatus.Live
         "ended" -> EventStatus.Ended

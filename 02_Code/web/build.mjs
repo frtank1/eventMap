@@ -73,6 +73,19 @@ if(config.apiEvents&&/^https:\/\//.test(config.apiEvents)){
   const origin=new URL(config.apiEvents).origin;
   if(!html.includes(origin)){if(!html.includes("connect-src 'self'"))throw new Error('Engine CSP has no connect-src to extend');html=html.replace("connect-src 'self'",`connect-src 'self' ${origin}`);}
 }
+// «О данных и конфиденциальности»: operator and storage come from config. Without them the page says so plainly.
+{
+  const op=config.operator||{},esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const email=/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(op.email||'')?op.email:'';
+  if(!op.name||!email||!op.storage)console.warn('config.operator: fill in name, email and storage before public launch (privacy page).');
+  const page=(await readFile(path.join(here,'privacy.html'),'utf8'))
+    .replace('{{UPDATED}}',new Date().toISOString().slice(0,10).split('-').reverse().join('.'))
+    .replace('{{OPERATOR_BLOCK}}',op.name?`<div class="box">Оператор данных: ${esc(op.name)}.</div>`:'<div class="box warn">Оператор данных ещё не указан. Страница будет дополнена до публичного запуска.</div>')
+    .replace('{{STORAGE}}',op.storage?esc(op.storage):'Место хранения будет указано до публичного запуска.')
+    .replace('{{OSM_DATE}}',config.mapData?.osmDate?config.mapData.osmDate.split('-').reverse().join('.'):'дата указана в меню «Вид города»')
+    .replace('{{CONTACT}}',email?`<a href="mailto:${esc(email)}">${esc(email)}</a>`:'адрес будет указан до публичного запуска');
+  await writeFile(path.join(out,'privacy.html'),page);
+}
 // «Предложить событие» posts to the API server: only that origin (HTTPS, or localhost while developing).
 if(config.apiBase){
   const u=new URL(config.apiBase),local=u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname);

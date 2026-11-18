@@ -260,6 +260,8 @@ data class MapEvent(
     val kind: String = "planned",
     val confirmationCount: Int = 0,
     val interestCount: Int = 0,
+    /** Editorial pick: details and tickets are at its source, never a purchase here. */
+    val isEditorial: Boolean = false,
 )
 
 enum class EventCategory {

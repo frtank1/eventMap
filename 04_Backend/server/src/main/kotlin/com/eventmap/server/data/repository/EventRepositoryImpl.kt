@@ -212,6 +212,8 @@ class EventRepositoryImpl(private val database: org.jetbrains.exposed.sql.Databa
             it[reviewedBy] = reviewer
             it[reviewedAtMs] = System.currentTimeMillis()
             it[rejectReason] = if (publish) null else reason
+            // The guest's contact is needed only while the suggestion waits (privacy page: «О данных»).
+            it[contact] = null
         }
         if (changed == 0) null
         else joined.selectAll().where { EventsTable.id eq id }.map(::toEvent).singleOrNull()

@@ -53,7 +53,9 @@ internal fun Event.validationError(nowMs: Long = System.currentTimeMillis()): St
         val end = runCatching { Instant.parse(endAt) }.getOrNull() ?: return "Укажите корректное время окончания"
         if (end <= start) return "Окончание должно быть позже начала"
     }
-    if (price.type !in setOf("free", "paid") || price.amount < 0 ||
+    // "unknown": an editorial pick whose price is only at its source; never sold here.
+    if (price.type == "unknown") { if (sourceType != "editorial" || price.amount != 0) return "Некорректная цена" }
+    else if (price.type !in setOf("free", "paid") || price.amount < 0 ||
         (price.type == "paid" && price.amount == 0) || (price.type == "free" && price.amount != 0)
     ) return "Некорректная цена"
     if (capacity != null && capacity !in 2..100_000) return "Некорректный лимит участников"

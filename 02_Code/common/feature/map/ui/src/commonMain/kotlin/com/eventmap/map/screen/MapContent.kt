@@ -971,7 +971,7 @@ private fun SoonSheet(ev: MapEvent, onOpen: () -> Unit) {
         Spacer(Modifier.height(20.dp))
 
         // Primary CTA
-        val ctaLabel = if (ev.isFree) "Приду" else "Купить"
+        val ctaLabel = when { ev.isEditorial -> "Подробнее"; ev.isFree -> "Приду"; else -> "Купить" }
         Box(
             Modifier
                 .fillMaxWidth()

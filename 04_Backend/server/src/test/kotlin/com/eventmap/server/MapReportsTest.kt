@@ -43,6 +43,11 @@ class MapReportsTest {
         assertNull(demolished.buildingId, "invalid building ids are dropped")
         val fixed = ResolveMapReportUseCase(r)(demolished.id, true, "исправлено в OSM")
         assertEquals("fixed", fixed?.status); assertNull(ResolveMapReportUseCase(r)(demolished.id, false, null), "closed once")
+        val withContact = submit(point.copy(kind = "other", comment = "x", contact = "@me", lat = 51.2))
+        assertIs<SubmitMapReportUseCase.Result.Accepted>(withContact)
+        val open = r.byStatus("open").single { it.kind == "other" }
+        assertEquals("@me", open.contact)
+        assertNull(ResolveMapReportUseCase(r)(open.id, false, null)?.contact, "contact erased on decision")
     }
 
     @Test fun routesTrapBotsLimitAndKeepContactsForTheModerator() = testApplication {

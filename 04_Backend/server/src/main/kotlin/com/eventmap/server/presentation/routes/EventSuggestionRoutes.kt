@@ -88,8 +88,37 @@ val SUGGESTION_CATEGORIES = setOf(
     "newyear", "kids", "art", "theatre", "education",
 )
 
+@kotlinx.serialization.Serializable
+data class CuratedRowDto(
+    val id: String = "", val title: String = "", val category: String = "", val lat: Double = Double.NaN, val lng: Double = Double.NaN,
+    val startAt: String = "", val endAt: String? = null, val place: String = "", val address: String = "", val price: String = "",
+    val description: String = "", val url: String = "", val source: String = "",
+)
+@kotlinx.serialization.Serializable
+data class ImportReportDto(val created: Int, val updated: Int, val skipped: List<SkippedRowDto>)
+@kotlinx.serialization.Serializable
+data class SkippedRowDto(val id: String, val reason: String)
+
 /** Moderation queue of the admin console (shared admin key until personal roles exist). */
-fun Route.adminEventRoutes(events: EventRepository, moderate: ModerateEventUseCase, adminKey: String) {
+fun Route.adminEventRoutes(
+    events: EventRepository, moderate: ModerateEventUseCase, adminKey: String,
+    editorialImport: com.eventmap.server.domain.usecase.EditorialImportUseCase = com.eventmap.server.domain.usecase.EditorialImportUseCase(events),
+) {
+    // Editorial picks: the curated list (web/events.json format) → published events, upserted by id.
+    post("/admin/api/events/import") {
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!call.validAdminKey(adminKey)) return@post call.respond(HttpStatusCode.Forbidden, problem("FORBIDDEN", "Неверный админ-ключ"))
+        val declared = call.request.header(HttpHeaders.ContentLength)?.toLongOrNull()
+        if (declared != null && declared > 2L * 1024 * 1024)
+            return@post call.respond(HttpStatusCode.PayloadTooLarge, problem("BODY_TOO_LARGE", "Файл подборки больше 2 МБ"))
+        val rows = runCatching { call.receive<List<CuratedRowDto>>() }.getOrNull()
+            ?: return@post call.respond(HttpStatusCode.BadRequest, problem("BAD_REQUEST", "Ожидается JSON-массив событий в формате events.json"))
+        val report = editorialImport(rows.map {
+            com.eventmap.server.domain.usecase.CuratedRow(it.id, it.title, it.category, it.lat, it.lng, it.startAt, it.endAt.orEmpty(),
+                it.place, it.address, it.price, it.description, it.url, it.source)
+        })
+        call.respond(ImportReportDto(report.created, report.updated, report.skipped.map { SkippedRowDto(it.first, it.second) }))
+    }
     get("/admin/api/events") {
         call.response.header(HttpHeaders.CacheControl, "no-store")
         if (!call.validAdminKey(adminKey)) return@get call.respond(HttpStatusCode.Forbidden, problem("FORBIDDEN", "Неверный админ-ключ"))

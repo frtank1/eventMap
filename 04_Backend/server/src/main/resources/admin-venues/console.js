@@ -24,6 +24,7 @@
     if(push)history.pushState({page},'',page==='venues'?'/admin/venues':'/admin#'+page);
     if(page!=='venues'){
       $('moderationEyebrow').textContent=intro[page][0];$('moderationTitle').textContent=names[page];$('moderationDescription').textContent=intro[page][1];
+      $('importBox').hidden=page!=='events';$('importResult').hidden=true;
       renderTabs();if(admin.connected())load();
     }
   }
@@ -82,6 +83,17 @@
     finally{reviewing=false;$('submitReview').disabled=false;$('cancelReview').disabled=false;}
   };
   $('cancelReview').onclick=()=>{if(!reviewing){$('reviewDialog').close();review=null;}};$('reviewDialog').addEventListener('cancel',event=>{if(reviewing)event.preventDefault();});
+  $('importEvents').onchange=async()=>{
+    const file=$('importEvents').files?.[0];$('importEvents').value='';if(!file||!admin.connected())return;
+    const out=$('importResult');out.hidden=false;out.textContent='Загружаем подборку…';
+    try{
+      if(file.size>2*1024*1024)throw new Error('Файл больше 2 МБ');
+      const rows=JSON.parse(await file.text());if(!Array.isArray(rows))throw new Error('Ожидается JSON-массив событий');
+      const r=await admin.request('/admin/api/events/import','POST',rows);
+      out.textContent='Создано: '+r.created+' · обновлено: '+r.updated+' · пропущено: '+r.skipped.length+(r.skipped.length?' — '+r.skipped.slice(0,8).map(x=>x.id+': '+x.reason).join('; '):'');
+      if(status==='published')await load();
+    }catch(error){out.textContent='Не загружено: '+error.message;}
+  };
   $('refreshModeration').onclick=load;$('moderationSearch').oninput=renderRows;
   document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>changePage(button.dataset.page));
   window.addEventListener('admin-connected',()=>{if(page!=='venues')load();});window.addEventListener('admin-disconnected',()=>{generation++;rows=[];$('moderationList').replaceChildren();if(!reviewing)$('reviewDialog').close();});

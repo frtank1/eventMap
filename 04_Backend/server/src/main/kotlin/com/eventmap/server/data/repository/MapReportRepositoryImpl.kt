@@ -45,6 +45,7 @@ class MapReportRepositoryImpl(private val database: org.jetbrains.exposed.sql.Da
             it[status] = if (fixed) "fixed" else "rejected"
             it[resolution] = note
             it[resolvedAtMs] = System.currentTimeMillis()
+            it[contact] = null // needed only while the report is open
         }
         if (changed == 0) null else MapReportsTable.selectAll().where { MapReportsTable.id eq id }.map(::toReport).singleOrNull()
     }

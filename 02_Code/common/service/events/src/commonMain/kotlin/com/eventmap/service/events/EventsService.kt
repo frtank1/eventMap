@@ -98,7 +98,8 @@ class DefaultEventsService(
             (end != null && end <= now) || (e.expiresAtMs != null && e.expiresAtMs <= now)) return@mapNotNull null
         EventCard(
             id = e.id, title = e.title.cleanText(120), category = e.category, point = point, startAt = e.startAt, endAt = e.endAt,
-            place = e.location.name.cleanText(120), price = if (e.price.type == "paid" && e.price.amount > 0) "${e.price.amount} ₸" else "Бесплатно",
+            place = e.location.name.cleanText(120),
+            price = when { e.price.type == "paid" && e.price.amount > 0 -> "${e.price.amount} ₸"; e.price.type == "free" -> "Бесплатно"; else -> "" },
             description = e.description.cleanText(1200), sourceUrl = e.sourceUrl.orEmpty(), sourceName = e.sourceName.orEmpty(),
             origin = EventOrigin.LIVE, status = e.status, cover = e.cover, goingCount = e.goingCount, kind = e.kind,
             sourceType = e.sourceType, capacity = e.capacity, confirmationCount = e.confirmationCount, expiresAtMs = e.expiresAtMs,
