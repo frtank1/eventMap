@@ -151,7 +151,9 @@ fun Application.module() {
     install(CallLogging)
     install(StatusPages) {
         exception<Throwable> { call, cause ->
-            call.respond(HttpStatusCode.InternalServerError, ErrorResponse(ErrorResponse.Body("INTERNAL", cause.message ?: "error")))
+            // The reason stays in the server log: exception texts can carry SQL, paths and other internals.
+            call.application.environment.log.error("Unhandled error", cause)
+            call.respond(HttpStatusCode.InternalServerError, ErrorResponse(ErrorResponse.Body("INTERNAL", "Внутренняя ошибка сервера")))
         }
     }
 
