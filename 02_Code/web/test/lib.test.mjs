@@ -96,3 +96,39 @@ test('a map report carries the point, what the map showed and the note, nothing 
   assert.equal(buildSuggestion({title:'Т',category:'music',date:'2026-11-22',start:'12:00',where:'Двор за ТРЦ, вход с ул. Достык'},place,now).body.location.name,'Двор за ТРЦ, вход с ул. Достык');
   assert.equal(buildSuggestion({title:'Т',category:'music',date:'2026-11-22',start:'12:00',where:'Атриум, 1 этаж'},{...place,title:'ТРЦ Хан Шатыр'},now).body.location.name,'ТРЦ Хан Шатыр · Атриум, 1 этаж');
 });
+
+import {fromServerEvents,mergeEvents} from '../lib.js';
+test('events approved on the server reach the map in the curated format, once',()=>{
+  const server=[{id:'6f1c2a',title:'Ярмарка мастеров',description:'Ремесленники города',category:'market',status:'soon',startAt:'2026-12-12T07:00:00Z',endAt:'',
+      location:{lat:51.128,lng:71.43,name:'Хан Шатыр'},price:{type:'paid',amount:12500,currency:'KZT'},visibility:'public',sourceType:'guest',sourceUrl:'https://example.org/fair',sourceName:null},
+    {id:'free1',title:'Лекция',category:'education',startAt:'2026-12-13T10:00:00Z',endAt:'2026-12-13T12:00:00Z',location:{lat:51.13,lng:71.44,name:''},price:{type:'free',amount:0,currency:'KZT'}},
+    {id:'hidden',title:'Свадьба',category:'community',startAt:'2026-12-13T10:00:00Z',endAt:'',location:{lat:51.13,lng:71.44},price:{type:'free'},visibility:'friends'},
+    {id:'nowhere',title:'Без места',category:'music',startAt:'2026-12-13T10:00:00Z',endAt:''},
+    {id:'far',title:'Алматы',category:'music',startAt:'2026-12-13T10:00:00Z',endAt:'',location:{lat:43.2,lng:76.9,name:''},price:{type:'free'}},null,'x'];
+  const rows=normalizeEvents(fromServerEvents(server));
+  assert.deepEqual(rows.map(e=>e.id),['6f1c2a','free1']);
+  assert.equal(rows[0].price,'12 500 ₸');assert.equal(rows[0].place,'Хан Шатыр');assert.equal(rows[0].url,'https://example.org/fair');
+  assert.equal(rows[0].hasEnd,false);assert.equal(rows[0].startMs,Date.parse('2026-12-12T12:00:00+05:00'));
+  assert.equal(rows[1].price,'Бесплатно');assert.equal(rows[1].hasEnd,true);
+  assert.deepEqual(fromServerEvents({}),[]);
+  // The curated row and its copy imported to the server (new id, same title and start) are one event.
+  const base=normalizeEvents([ok]);
+  const extra=normalizeEvents(fromServerEvents([{id:'srv-copy',title:'  концерт ',category:'music',startAt:'2026-12-05T14:00:00Z',endAt:'',location:{lat:51.128,lng:71.43,name:''},price:{type:'free'}},
+    {id:'a1',title:'Другое',category:'music',startAt:'2026-12-20T14:00:00Z',endAt:'',location:{lat:51.128,lng:71.43,name:''},price:{type:'free'}},...server.slice(0,2),server[0]]));
+  assert.deepEqual(mergeEvents(base,extra).map(e=>e.id),['a1','6f1c2a','free1']);
+  assert.deepEqual(mergeEvents(base,[]).map(e=>e.id),['a1']);assert.deepEqual(mergeEvents([],extra.slice(0,1)).map(e=>e.id),['srv-copy']);
+});
+
+import {categoriesOf} from '../lib.js';
+test('category filter narrows the chosen days and only offers categories that have events ahead',()=>{
+  const events=normalizeEvents([ok,{...ok,id:'hockey',category:'sport',startAt:'2026-12-06T16:30:00+05:00',endAt:'2026-12-06T19:00:00+05:00'},
+    {...ok,id:'old',category:'art',startAt:'2026-12-01T10:00:00+05:00',endAt:'2026-12-01T12:00:00+05:00'},{...ok,id:'jazz',startAt:'2026-12-06T20:00:00+05:00',endAt:'2026-12-06T22:00:00+05:00'}]);
+  const fri=Date.parse('2026-12-04T21:00:00+05:00');
+  assert.deepEqual(categoriesOf(events,fri),['sport','music']);
+  assert.deepEqual(filterEvents(events,'all',fri,'music').map(e=>e.id),['a1','jazz']);
+  assert.deepEqual(filterEvents(events,'tomorrow',fri,'music').map(e=>e.id),['a1']);
+  assert.deepEqual(filterEvents(events,'weekend',fri,'sport').map(e=>e.id),['hockey']);
+  assert.deepEqual(filterEvents(events,'today',fri,'sport'),[]);
+  assert.deepEqual(filterEvents(events,'all',fri,'').map(e=>e.id),['a1','hockey','jazz']);
+  assert.deepEqual(categoriesOf(events,Date.parse('2026-12-07T00:00:00+05:00')),[]);
+});

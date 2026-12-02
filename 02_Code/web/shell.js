@@ -2,10 +2,10 @@
 // plays on phones: it feeds the engine public events and reacts to taps.
 // The engine bundle itself is used unchanged, through its existing bridge.
 import {normalizeEvents,filterEvents,formatWhen,toCityEvent,isNight,themeFor,mapUrl,shareUrl,nearby,isLive,CATEGORIES,parseWeather,formatTemp,
-  buildSuggestion,suggestEndpoint,apiEndpoint,buildReport,REPORT_KINDS,SUGGEST_LIMITS,ASTANA_OFFSET_MS} from './lib.js';
+  buildSuggestion,suggestEndpoint,apiEndpoint,buildReport,REPORT_KINDS,SUGGEST_LIMITS,ASTANA_OFFSET_MS,fromServerEvents,mergeEvents,categoriesOf} from './lib.js';
 
 const params=new URLSearchParams(location.search);
-const state={config:{},events:[],filter:'all',selected:null,covers:new Map(),coverFiles:{},demo:false,look:{phase:'auto',season:'auto',weather:'auto'},live:null};
+const state={config:{},events:[],filter:'all',category:'',selected:null,covers:new Map(),coverFiles:{},demo:false,look:{phase:'auto',season:'auto',weather:'auto'},live:null};
 // Time of day, season and weather: 'auto' follows the Astana clock and calendar.
 const LOOK={phase:[['auto','Авто'],['sunrise','Рассвет'],['day','День'],['sunset','Закат'],['night','Ночь']],
   season:[['auto','Авто'],['spring','Весна'],['summer','Лето'],['autumn','Осень'],['winter','Зима']],
@@ -23,11 +23,11 @@ async function refreshWeather(){
 const sceneWeather=()=>state.look.weather==='auto'?(state.live&&now()-state.live.at<3*3600000?state.live.kind:'clear'):state.look.weather;
 const resolved=()=>{try{const s=engine()?.stats?.();if(s?.phase)return s;}catch{/* engine still booting */}return null;};
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-const json=async(url)=>{const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error(`${url}: ${r.status}`);return r.json();};
+const json=async(url,ms)=>{const r=await fetch(url,{cache:'no-store',...(ms?{signal:AbortSignal.timeout(ms)}:{})});if(!r.ok)throw new Error(`${url}: ${r.status}`);return r.json();};
 const engine=()=>window.EventMapMobile;
 const now=()=>Date.now();
 
-function visible(){return filterEvents(state.events,state.filter,now());}
+function visible(){return filterEvents(state.events,state.filter,now(),state.category);}
 function push(){
   if(!engine())return;
   const t=now(),{phase,season}=state.look,weather=sceneWeather(),night=phase==='auto'?isNight(t):phase==='night';
@@ -257,12 +257,19 @@ function chrome(){
   const bar=el('header','em-bar'),brand=el('div','em-brand');brand.append(el('strong','',state.config.title||'EventMap'),el('span','',state.config.city||'Астана'));
   const chips=el('nav','em-chips');chips.setAttribute('aria-label','Когда');
   const count=el('output','em-count');
+  const cats=el('nav','em-cats');cats.setAttribute('aria-label','Категория');
   const render=()=>{
+    // Category row: only categories with upcoming events; hidden while there is nothing to choose from.
+    const keys=categoriesOf(state.events,now());if(state.category&&!keys.includes(state.category))state.category='';
+    cats.replaceChildren();cats.hidden=keys.length<2;
+    for(const [key,label] of [['','Все категории'],...keys.map(k=>[k,CATEGORIES[k].label])]){
+      const b=el('button','em-chipbtn',label);b.setAttribute('aria-pressed',String(state.category===key));b.onclick=()=>{state.category=key;render();push();};cats.append(b);
+    }
     chips.replaceChildren();
     for(const [key,label] of [['all','Все'],['today','Сегодня'],['tomorrow','Завтра'],['weekend','Выходные']]){
       const b=el('button','em-chipbtn',label);b.setAttribute('aria-pressed',String(state.filter===key));b.onclick=()=>{state.filter=key;render();push();};chips.append(b);
     }
-    const n=visible().length;count.textContent=state.events.length?(n?`Событий: ${n}`:'На это время событий нет'):'Событий пока нет';
+    const n=visible().length;count.textContent=state.events.length?(n?`Событий: ${n}`:state.category?'В этой категории на это время событий нет':'На это время событий нет'):'Событий пока нет';
   };
   const mode=el('button','em-mode');mode.setAttribute('aria-label','Время суток, сезон и погода');
   paintLook=()=>{const s=resolved(),{phase,season,weather}=state.look;
@@ -270,7 +277,7 @@ function chrome(){
     const live=weather==='auto'&&state.live?[formatTemp(state.live.temp),state.live.kind!=='clear'?label('weather',state.live.kind):''].filter(Boolean).join(' '):'';
     mode.textContent=[p,z,weather==='auto'?live:weather!=='clear'?label('weather',weather):''].filter(Boolean).join(' · ');};
   mode.onclick=openLook;
-  bar.append(brand,chips,mode);document.body.append(bar,count);render();paintLook();
+  bar.append(brand,chips,mode);document.body.append(bar,cats,count);render();paintLook();
   if(suggestApi()){const b=el('button','em-suggest','+ Предложить событие');b.onclick=startPicking;document.body.append(b);}
   else if(state.config.suggestUrl)document.body.append(link('+ Предложить событие',state.config.suggestUrl,'em-suggest'));
   if(state.demo)document.body.append(el('div','em-demo','Демо-данные'));
@@ -287,7 +294,17 @@ async function start(){
     // The published list is the baseline; a live API, when configured, replaces it.
     let raw=await json(state.demo?'events.sample.json':'events.json').catch(()=>[]);
     if(!state.demo&&state.config.apiEvents){try{raw=await json(state.config.apiEvents);}catch{/* keep the published list */}}
-    state.events=normalizeEvents(raw);refresh();push();
+    state.base=normalizeEvents(raw);show();void loadServer();
+  };
+  const show=()=>{state.events=mergeEvents(state.base||[],state.extra||[]);refresh();push();};
+  // Events approved in the admin console live on the server (apiBase). Free hosting sleeps and wakes in
+  // about a minute, so the map never waits for it: these events are added when the answer arrives.
+  const loadServer=async()=>{
+    const api=state.demo?'':apiEndpoint(state.config.apiBase||'','events');if(!api)return;
+    try{
+      const first=!state.extra;state.extra=normalizeEvents(fromServerEvents(await json(api,90000)));show();
+      const wanted=params.get('event');if(first&&wanted&&!(state.base||[]).some(e=>e.id===wanted)&&state.extra.some(e=>e.id===wanted))openEvent(wanted);
+    }catch{/* the published list stays; the last server answer is kept */}
   };
   window.addEventListener('eventmap-message',e=>{
     const m=e.detail;if(!m||m.v!==1)return;

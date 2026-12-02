@@ -30,6 +30,22 @@ export function normalizeEvents(raw){
   }
   return out.sort((a,b)=>a.startMs-b.startMs);
 }
+// The server's GET /events (public and published only) → rows of the curated file, so events approved
+// in the admin console reach the map. Guest contacts are never part of that answer.
+const money=p=>!p||typeof p!=='object'?'':p.type==='free'?'Бесплатно':Number.isFinite(p.amount)&&p.amount>0?`${String(Math.round(p.amount)).replace(/\B(?=(\d{3})+$)/g,' ')} ₸`:'';
+export function fromServerEvents(raw){
+  if(!Array.isArray(raw))return [];
+  return raw.filter(e=>e&&typeof e==='object'&&e.location&&typeof e.location==='object'&&(e.visibility===undefined||e.visibility==='public'))
+    .map(e=>({id:e.id,title:e.title,category:e.category,lat:e.location.lat,lng:e.location.lng,startAt:e.startAt,endAt:e.endAt||undefined,
+      place:e.location.name,description:e.description,price:money(e.price),url:e.sourceUrl,source:e.sourceName}));
+}
+// The published file first, then the server's list. An event of the file that was also imported
+// to the server (same title and start) is shown once.
+export function mergeEvents(base,extra){
+  const key=e=>`${e.title.toLowerCase().replace(/\s+/g,' ')}|${e.startMs}`,ids=new Set(base.map(e=>e.id)),seen=new Set(base.map(key));
+  const added=[];for(const e of extra){if(ids.has(e.id)||seen.has(key(e)))continue;ids.add(e.id);seen.add(key(e));added.push(e);}
+  return [...base,...added].sort((a,b)=>a.startMs-b.startMs);
+}
 export const isOver=(e,now)=>e.endMs<=now;
 export const isLive=(e,now)=>e.startMs<=now&&now<e.endMs;
 const dayStart=ms=>Math.floor((ms+ASTANA_OFFSET_MS)/86400000)*86400000-ASTANA_OFFSET_MS;
@@ -42,9 +58,14 @@ export function rangeFor(filter,now){
   if(filter==='weekend'){const w=weekday(now),from=w===0?today:w===6?today:today+(6-w)*day,to=w===0?today+day:today+(6-w+2)*day;return [from,to];}
   return [-Infinity,Infinity];
 }
-export function filterEvents(events,filter,now){
+export function filterEvents(events,filter,now,category=''){
   const [from,to]=rangeFor(filter,now);
-  return events.filter(e=>!isOver(e,now)&&e.startMs<to&&e.endMs>from);
+  return events.filter(e=>!isOver(e,now)&&e.startMs<to&&e.endMs>from&&(!category||e.category===category));
+}
+// Categories that still have something ahead, in the order of CATEGORIES: the filter never offers an empty one.
+export function categoriesOf(events,now){
+  const have=new Set(events.filter(e=>!isOver(e,now)).map(e=>e.category));
+  return Object.keys(CATEGORIES).filter(key=>have.has(key));
 }
 const MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const clock=ms=>{const d=new Date(ms+ASTANA_OFFSET_MS);return `${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;};

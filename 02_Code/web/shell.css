@@ -6,7 +6,10 @@
 .em-chips{display:flex;gap:6px;flex:1;overflow-x:auto;scrollbar-width:none}.em-chips::-webkit-scrollbar{display:none}
 .em-chipbtn,.em-mode{flex:none;min-height:34px;padding:0 13px;border-radius:12px;border:1px solid var(--em-line);background:#fff;color:var(--em-ink);font:600 12px system-ui,sans-serif;cursor:pointer}
 .em-chipbtn[aria-pressed=true]{background:var(--em-ink);color:#fff;border-color:var(--em-ink)}
-.em-count{position:fixed;z-index:5;top:calc(max(10px,env(safe-area-inset-top)) + 58px);left:50%;transform:translateX(-50%);padding:5px 12px;border-radius:12px;background:#17263acc;color:#fff;font:500 11px system-ui,sans-serif;pointer-events:none;white-space:nowrap}
+.em-cats{position:fixed;z-index:5;top:calc(max(10px,env(safe-area-inset-top)) + 58px);left:10px;right:10px;display:flex;gap:6px;padding:2px;overflow-x:auto;scrollbar-width:none}.em-cats::-webkit-scrollbar{display:none}.em-cats[hidden]{display:none}
+.em-cats .em-chipbtn{min-height:30px;padding:0 11px;box-shadow:0 2px 10px #17263a1f}
+.em-cats[hidden]+.em-count{top:calc(max(10px,env(safe-area-inset-top)) + 58px)}
+.em-count{position:fixed;z-index:5;top:calc(max(10px,env(safe-area-inset-top)) + 100px);left:50%;transform:translateX(-50%);padding:5px 12px;border-radius:12px;background:#17263acc;color:#fff;font:500 11px system-ui,sans-serif;pointer-events:none;white-space:nowrap}
 .em-suggest{position:fixed;z-index:4;right:12px;bottom:calc(132px + env(safe-area-inset-bottom));padding:11px 14px;border-radius:16px;background:var(--em-accent);color:#fff;font:600 12px system-ui,sans-serif;text-decoration:none;box-shadow:0 8px 22px #7c5cff55}
 .em-demo{position:fixed;z-index:4;left:12px;bottom:calc(132px + env(safe-area-inset-bottom));padding:6px 10px;border-radius:10px;background:#b4231f;color:#fff;font:600 11px system-ui,sans-serif}
 .em-sheet{position:fixed;z-index:8;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));max-height:72%;overflow:auto;padding:14px;border-radius:24px;background:#fffdf7;border:1px solid var(--em-line);box-shadow:0 -12px 40px #17263a33;color:var(--em-ink);font:400 14px/1.45 system-ui,sans-serif}
