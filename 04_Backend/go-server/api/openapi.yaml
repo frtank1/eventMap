@@ -33,6 +33,8 @@ tags:
   - name: game
   - name: pulse
   - name: push
+  - name: media
+  - name: videos
 components:
   securitySchemes:
     bearer:
@@ -240,6 +242,37 @@ components:
       type: object
       required: [answer]
       properties: { answer: { type: string, enum: [yes, no] }, plusOne: { type: integer, default: 0, minimum: 0, maximum: 5 }, guestName: { type: string } }
+    Media:
+      type: object
+      description: "Fields equal to their default are left out (provider storage, status ready, createdAt 0)."
+      required: [id, url, contentType, kind]
+      properties:
+        id: { type: string }
+        url: { type: string, description: "Public URL; for Mux a signed stream URL valid one hour, empty until ready" }
+        contentType: { type: string }
+        kind: { type: string, enum: [image, video] }
+        eventId: { type: string }
+        createdAt: { type: integer, format: int64 }
+        provider: { type: string, enum: [storage, mux], default: storage }
+        status: { type: string, enum: [uploading, processing, ready, errored, unavailable], default: ready }
+        thumbnailUrl: { type: string }
+    Video:
+      type: object
+      required: [id, eventId]
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        eventTitle: { type: string, default: "" }
+        authorName: { type: string, default: "" }
+        caption: { type: string, default: "" }
+        mediaUrl: { type: string, default: "" }
+        thumb: { type: string }
+        viewers: { type: integer, default: 0 }
+        likes: { type: integer, default: 0 }
+        liked: { type: boolean, default: false }
+        category: { type: string, default: "" }
+        status: { type: string, default: ready }
+        mediaId: { type: string }
     Capsule:
       type: object
       required: [id, lat, lng, recipientType, opened, mine]
@@ -1640,3 +1673,120 @@ paths:
         "200": { description: "Delivered count", content: { application/json: { schema: { type: object, required: [sent], properties: { sent: { type: integer } } } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /media/presign:
+    post:
+      tags: [media]
+      security: [ { bearer: [] } ]
+      description: "An upload link: S3/R2 presigned PUT, or the server's own fallback (PUT /media/upload). Video goes to Mux when VIDEO_PROVIDER=mux."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [kind, contentType], properties: { kind: { type: string, enum: [image, video] }, contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/gif, image/heic, video/mp4, video/quicktime, video/webm] }, eventId: { type: string, description: "Mux: required" }, sizeBytes: { type: integer, format: int64, description: "Mux: 1..64 MB" } } } } }
+      responses:
+        "200": { description: "Link", content: { application/json: { schema: { type: object, required: [mediaId, uploadUrl, publicUrl], properties: { mediaId: { type: string }, uploadUrl: { type: string }, publicUrl: { type: string }, provider: { type: string, enum: [storage, mux], default: storage } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "MEDIA_FORBIDDEN (Mux: event not visible)" }
+        "422": { description: "BAD_KIND, BAD_TYPE, BAD_REQUEST", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { description: "VIDEO_LIMIT (Mux uploads per 24 hours)" }
+        "502": { description: "VIDEO_PROVIDER_ERROR" }
+        "503": { description: "VIDEO_OFF" }
+  /media/confirm:
+    post:
+      tags: [media]
+      security: [ { bearer: [] } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [mediaId, url, contentType, kind], properties: { mediaId: { type: string }, url: { type: string }, contentType: { type: string }, kind: { type: string }, eventId: { type: string } } } } }
+      responses:
+        "200": { description: "Mux upload confirmed (processing)", content: { application/json: { schema: { $ref: "#/components/schemas/Media" } } } }
+        "201": { description: "Storage media saved", content: { application/json: { schema: { $ref: "#/components/schemas/Media" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "MEDIA_FORBIDDEN" }
+        "404": { description: "MEDIA_NOT_FOUND" }
+        "409": { description: "ALREADY_CONFIRMED (Kotlin: 500)" }
+        "422": { description: "BAD_REQUEST" }
+  /media/upload/{key}:
+    put:
+      tags: [media]
+      description: "Fallback store upload by the signed link from presign; no bearer. Up to 8 MB (image/), 64 MB (video/)."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string }, description: "kind/userId/mediaId.ext (slashes kept)" }
+        - { name: exp, in: query, required: true, schema: { type: integer, format: int64 } }
+        - { name: sig, in: query, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { "*/*": { schema: { type: string, format: binary } } } }
+      responses:
+        "200": { description: "Stored, empty body" }
+        "403": { description: "BAD_SIGNATURE" }
+        "413": { description: "TOO_LARGE" }
+        "422": { description: "BAD_TYPE" }
+  /media/files/{key}:
+    get:
+      tags: [media]
+      description: "A stored file, immutable, with HTTP byte ranges."
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: Range, in: header, schema: { type: string }, description: "bytes=a-b | a- | -n" }
+      responses:
+        "200": { description: "The file", content: { "*/*": { schema: { type: string, format: binary } } } }
+        "206": { description: "Part of the file" }
+        "404": { description: "NOT_FOUND" }
+  /media/{id}:
+    get:
+      tags: [media]
+      description: "Attached media follow the event's visibility; unattached ones only their owner."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Media", content: { application/json: { schema: { $ref: "#/components/schemas/Media" } } } }
+        "403": { description: "MEDIA_FORBIDDEN" }
+        "404": { description: "MEDIA_NOT_FOUND" }
+  /events/{id}/media:
+    get:
+      tags: [media]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "The cover first, then newest first; unfinished uploads only for their owner", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Media" } } } } }
+        "403": { description: "MEDIA_FORBIDDEN" }
+  /videos/now:
+    get:
+      tags: [videos]
+      description: "The «Сейчас» reel feed: 50 newest, public events only, Mux videos once ready."
+      responses:
+        "200": { description: "Reels", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Video" } } } } }
+  /videos:
+    post:
+      tags: [videos]
+      security: [ { bearer: [] } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { mediaUrl: { type: string }, eventId: { type: string }, thumb: { type: string }, caption: { type: string, maxLength: 500 }, category: { type: string }, mediaId: { type: string, description: "mux-… for a Mux upload" } } } } }
+      responses:
+        "201": { description: "Published", content: { application/json: { schema: { $ref: "#/components/schemas/Video" } } } }
+        "202": { description: "Mux: published, still processing", content: { application/json: { schema: { $ref: "#/components/schemas/Video" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "MEDIA_FORBIDDEN" }
+        "404": { description: "EVENT_NOT_FOUND, MEDIA_NOT_FOUND" }
+        "409": { description: "UPLOAD_INCOMPLETE" }
+        "422": { description: "BAD_REQUEST, VIDEO_ERRORED" }
+  /videos/{id}/react:
+    post:
+      tags: [videos]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Like toggled", content: { application/json: { schema: { type: object, required: [likeCount], properties: { likeCount: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "VIDEO_NOT_FOUND" }
+  /webhooks/mux:
+    post:
+      tags: [videos]
+      description: "Mux webhook, verified by the mux-signature header (HMAC, 5-minute window); each delivery applied once."
+      parameters: [ { name: mux-signature, in: header, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "204": { description: "Applied" }
+        "400": { description: "BAD_WEBHOOK" }
+        "401": { description: "BAD_SIGNATURE" }
+        "413": { description: "TOO_LARGE (over 256 KB)" }
+        "503": { description: "VIDEO_OFF" }

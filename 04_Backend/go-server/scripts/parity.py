@@ -80,7 +80,7 @@ def by_rank(rows, key):
 
 
 def compare(name, method, path, body=None, headers=None, generated=False, kt_path=None, kt_body=None, also=(),
-            guest=False, unordered=False, kt_headers=None, ranked=None):
+            guest=False, unordered=False, kt_headers=None, ranked=None, newest=None):
     """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked.
     kt_headers: the Kotlin request is sent as another user (one business account per user)."""
     ha = {**(kt_headers if kt_headers is not None else headers or {}), **(client() if guest else {})}
@@ -107,6 +107,9 @@ def compare(name, method, path, body=None, headers=None, generated=False, kt_pat
                 # Events with the same startAt have no defined order on either server (ORDER BY
                 # start_at only): compare them within a tie by id. Repeated runs in one hour create ties.
                 ja, jb = sorted(ja, key=lambda e: (e["startAt"], e["id"])), sorted(jb, key=lambda e: (e["startAt"], e["id"]))
+            if newest and isinstance(ja, list) and isinstance(jb, list):
+                # Kotlin orders by creation time only; two rows of one millisecond come in any order.
+                ja, jb = sorted(ja, key=lambda e: (-newest(e["id"]), e["id"])), sorted(jb, key=lambda e: (-newest(e["id"]), e["id"]))
             if ranked and isinstance(ja, list) and isinstance(jb, list):
                 ja, jb = by_rank(ja, ranked), by_rank(jb, ranked)
             if generated:
@@ -703,6 +706,135 @@ compare("push test without key", "POST", "/admin/push/test", json.dumps({"userId
 compare("push test", "POST", "/admin/push/test", json.dumps({"userId": "u", "title": "t", "body": "b"}), admin)
 compare("ERR push test missing body", "POST", "/admin/push/test", json.dumps({"userId": "u", "title": "t"}), admin)
 
+# ---------- media, reels, Mux (phase 2c) ----------
+# Neither server has S3_* or Mux settings: uploads go to the database fallback, video is "storage".
+# Upload links are signed with the shared ADMIN_KEY, so a link one server signs works on the other.
+URLS = ("mediaId", "uploadUrl", "publicUrl", "url", "createdAt")
+compare("presign without token", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "image/png"}))
+compare("presign bad kind", "POST", "/media/presign", json.dumps({"kind": "audio", "contentType": "audio/mp3"}), auth)
+compare("presign bad type", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "image/bmp"}), auth)
+compare("presign video type for image", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "video/mp4"}), auth)
+compare("ERR presign missing kind", "POST", "/media/presign", json.dumps({"contentType": "image/png"}), auth)
+a, b = compare("presign image", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "image/png"}), auth,
+               generated=True, also=URLS)
+kp, gp = json.loads(a[2]), json.loads(b[2])
+compare("presign video (storage)", "POST", "/media/presign", json.dumps({"kind": "video", "contentType": "video/mp4",
+        "sizeBytes": 1000}), auth, generated=True, also=URLS)
+
+
+def local(u):
+    p = urllib.parse.urlsplit(u)
+    return p.path + ("?" + p.query if p.query else "")
+
+
+png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
+kup, gup = local(kp["uploadUrl"]), local(gp["uploadUrl"])
+ktype = {"Content-Type": "image/png"}
+compare("upload bad signature", "PUT", gup.replace("sig=", "sig=0"), png, ktype, kt_path=kup.replace("sig=", "sig=0"))
+compare("upload expired", "PUT", gup.split("?")[0] + "?exp=1&sig=00", png, ktype, kt_path=kup.split("?")[0] + "?exp=1&sig=00")
+compare("upload html refused", "PUT", gup, b"<html></html>", {"Content-Type": "text/html"}, kt_path=kup)
+compare("upload without content type", "PUT", gup, png, {"Content-Type": ""}, kt_path=kup)
+
+
+def declared(base, path, length):
+    """Headers only: a Content-Length over the limit is refused before any byte of the body."""
+    import http.client
+    u = urllib.parse.urlsplit(base)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=20)
+    c.putrequest("PUT", path)
+    c.putheader("Content-Type", "image/png")
+    c.putheader("Content-Length", str(length))
+    c.endheaders()
+    r = c.getresponse()
+    out = (r.status, r.read())
+    c.close()
+    return out
+
+
+tk, tg = declared(KT, kup, 8 * 1024 * 1024 + 1), declared(GO, gup, 8 * 1024 * 1024 + 1)
+results.append(("upload declared too large", [] if tk[0] == tg[0] == 413 and json.loads(tk[1]) == json.loads(tg[1])
+                else [f"kt {tk}, go {tg}"]))
+compare("upload", "PUT", gup, png, ktype, kt_path=kup)
+# A link signed by one server is accepted by the other (same secret, same formula).
+st, _, _ = call(GO, "PUT", kup, png, ktype)
+st2, _, _ = call(KT, "PUT", gup, png, ktype)
+results.append(("upload links work across servers", [] if (st, st2) == (200, 200) else [f"go {st}, kt {st2}"]))
+kfile, gfile = local(kp["publicUrl"]), local(gp["publicUrl"])
+compare("file", "GET", gfile, None, kt_path=kfile)
+compare("file range", "GET", gfile, None, {"Range": "bytes=10-19"}, kt_path=kfile)
+compare("file open range", "GET", gfile, None, {"Range": "bytes=2000-"}, kt_path=kfile)
+compare("file suffix range", "GET", gfile, None, {"Range": "bytes=-5"}, kt_path=kfile)
+compare("file bad range is whole", "GET", gfile, None, {"Range": "bytes=9999-"}, kt_path=kfile)
+compare("file missing", "GET", "/media/files/image/x/nope.png", None)
+
+conf = lambda m, ev: json.dumps({"mediaId": m["mediaId"], "url": m["publicUrl"], "contentType": "image/png", "kind": "image",
+                                 "eventId": ev})
+compare("confirm without token", "POST", "/media/confirm", conf(gp, go_event))
+compare("ERR confirm missing url", "POST", "/media/confirm", json.dumps({"mediaId": "m", "contentType": "image/png",
+        "kind": "image"}), auth)
+compare("confirm", "POST", "/media/confirm", conf(gp, go_event), auth, kt_body=conf(kp, kt_event), generated=True,
+        also=URLS + ("eventId",))
+compare("confirm again (Kotlin primary-key 500)", "POST", "/media/confirm", conf(gp, go_event), auth,
+        kt_body=conf(kp, kt_event))
+compare("event media", "GET", f"/events/{go_event}/media", None, auth, kt_path=f"/events/{kt_event}/media",
+        generated=True, also=URLS + ("eventId",))
+compare("event media as guest", "GET", f"/events/{go_event}/media", None, kt_path=f"/events/{kt_event}/media",
+        generated=True, also=URLS + ("eventId",))
+compare("event media unknown event", "GET", "/events/nope/media", None, auth)
+compare("media by id", "GET", f"/media/{gp['mediaId']}", None, auth, kt_path=f"/media/{kp['mediaId']}",
+        generated=True, also=URLS + ("eventId",))
+compare("media unknown", "GET", "/media/nope", None, auth)
+a, b = compare("presign loose image", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "image/jpeg"}),
+               auth, generated=True, also=URLS)
+kl, gl = json.loads(a[2]), json.loads(b[2])
+loose = lambda m: json.dumps({"mediaId": m["mediaId"], "url": m["publicUrl"], "contentType": "image/jpeg", "kind": "image"})
+compare("confirm without event", "POST", "/media/confirm", loose(gl), auth, kt_body=loose(kl), generated=True, also=URLS)
+compare("loose media by owner", "GET", f"/media/{gl['mediaId']}", None, auth, kt_path=f"/media/{kl['mediaId']}",
+        generated=True, also=URLS)
+compare("loose media by someone else", "GET", f"/media/{gl['mediaId']}", None, me, kt_path=f"/media/{kl['mediaId']}")
+compare("loose media as guest", "GET", f"/media/{gl['mediaId']}", None, kt_path=f"/media/{kl['mediaId']}")
+mux_conf = {"mediaId": "mux-nope", "url": "", "contentType": "video/mp4", "kind": "video"}
+compare("mux confirm without event", "POST", "/media/confirm", json.dumps(mux_conf), auth)
+compare("mux confirm as image", "POST", "/media/confirm", json.dumps({**mux_conf, "kind": "image"}), auth)
+compare("mux confirm unknown upload", "POST", "/media/confirm", json.dumps({**mux_conf, "eventId": go_event}), auth,
+        kt_body=json.dumps({**mux_conf, "eventId": kt_event}))
+compare("mux confirm unknown event", "POST", "/media/confirm", json.dumps({**mux_conf, "eventId": "nope"}), auth)
+
+compare("video without token", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4"}))
+compare("video without url", "POST", "/videos", json.dumps({"caption": "Привет"}), auth)
+compare("video unknown event", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4", "eventId": "nope"}), auth)
+vid = lambda ev: json.dumps({"mediaUrl": f"https://cdn.example/v{run}.mp4", "eventId": ev, "caption": "  Танцы  "})
+a, b = compare("video", "POST", "/videos", vid(go_event), auth, kt_body=vid(kt_event), generated=True, also=("eventId",))
+kv, gv = json.loads(a[2]).get("id", "?"), json.loads(b[2]).get("id", "?")
+compare("video without event, own category", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4",
+        "thumb": "https://x/t.jpg", "category": "sport"}), auth, generated=True)
+compare("video blank event", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4", "eventId": "  "}), auth,
+        generated=True)
+compare("mux video without event", "POST", "/videos", json.dumps({"mediaId": "mux-nope"}), auth)
+compare("mux video unknown upload", "POST", "/videos", json.dumps({"mediaId": "mux-nope", "eventId": go_event}), auth,
+        kt_body=json.dumps({"mediaId": "mux-nope", "eventId": kt_event}))
+compare("mux video long caption", "POST", "/videos", json.dumps({"mediaId": "mux-n", "eventId": go_event, "caption": "я" * 501}),
+        auth, kt_body=json.dumps({"mediaId": "mux-n", "eventId": kt_event, "caption": "я" * 501}))
+compare("react without token", "POST", f"/videos/{gv}/react", "{}")
+compare("react unknown", "POST", "/videos/nope/react", "{}", auth)
+compare("react", "POST", f"/videos/{gv}/react", "{}", auth, kt_path=f"/videos/{kv}/react")
+compare("react again", "POST", f"/videos/{gv}/react", "{}", auth, kt_path=f"/videos/{kv}/react")
+compare("react by another", "POST", f"/videos/{gv}/react", "{}", me, kt_path=f"/videos/{kv}/react")
+created = {}
+if os.environ.get("PARITY_PSQL"):
+    import subprocess
+    for line in subprocess.run(["psql", os.environ["PARITY_PSQL"], "-Atc", "SELECT id, created_at_ms FROM videos"],
+                               capture_output=True, text=True, check=True).stdout.split():
+        vid_id, ms = line.split("|")
+        created[vid_id] = int(ms)
+a, b = compare("videos now", "GET", "/videos/now", None, newest=lambda i: created.get(i, 0))
+go_feed = [v["id"] for v in json.loads(b[2])]
+results.append(("videos now: Go keeps newest first, ties by id",
+                [] if go_feed == [v for v in sorted(go_feed, key=lambda i: (-created.get(i, 0), i))] else ["order"]))
+compare("videos now with likes", "GET", "/videos/now", None, me, newest=lambda i: created.get(i, 0))
+compare("mux webhook off", "POST", "/webhooks/mux", json.dumps({"type": "video.asset.ready", "id": "e", "data": {}}),
+        {"mux-signature": "t=1,v1=00"})
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
@@ -719,7 +851,8 @@ EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/m
             "ERR invitation missing event", "invitation unknown guest", "ERR capsule missing lat",
             "capsule create (Kotlin schema mismatch)", "capsules nearby (Kotlin schema mismatch)",
             "capsule open unknown (Kotlin schema mismatch)", "ERR ping without lng",
-            "ERR push register missing token", "ERR push test missing body"}
+            "ERR push register missing token", "ERR push test missing body",
+            "ERR presign missing kind", "ERR confirm missing url", "confirm again (Kotlin primary-key 500)"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)

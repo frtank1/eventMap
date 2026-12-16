@@ -19,12 +19,14 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/controller/http/httpx"
 	v1 "github.com/frtank1/eventmap/backend/internal/controller/http/v1"
 	"github.com/frtank1/eventmap/backend/internal/entity"
+	"github.com/frtank1/eventmap/backend/internal/repo/storage"
 	"github.com/frtank1/eventmap/backend/internal/usecase/account"
 	"github.com/frtank1/eventmap/backend/internal/usecase/business"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
 	"github.com/frtank1/eventmap/backend/internal/usecase/friends"
 	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
+	"github.com/frtank1/eventmap/backend/internal/usecase/media"
 	"github.com/frtank1/eventmap/backend/internal/usecase/pulse"
 	"github.com/frtank1/eventmap/backend/internal/usecase/push"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
@@ -62,6 +64,7 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 	fr := usecasetest.NewFriends(accounts)
 	gm := usecasetest.NewGame(accounts)
 	devices := usecasetest.NewDevices()
+	ms := usecasetest.NewMediaStore()
 	accountUC := &account.UseCase{Users: accounts, Tokens: accounts.RefreshTokens(), JWT: jwt,
 		Passwords: usecasetest.PlainPasswords{}, Organizers: accounts.Organizers(), Subscriptions: accounts.Subscriptions(),
 		Notifications: accounts.Notifications(), Ratings: accounts.RatingsRepo(), Attendance: accounts.Attendance(),
@@ -82,6 +85,10 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 			XP: biz.XPRepo(), Notifications: accounts.Notifications(), Secret: adminKey}},
 		Friends: &v1.Friends{Now: time.Now, UC: &friends.UseCase{Friends: fr.FriendRepo(), Invitations: fr.InvitationRepo(),
 			Events: events, Users: accounts, Attendance: accounts.Attendance(), Notifications: accounts.Notifications()}},
+		Media: &v1.Media{UC: &media.UseCase{Storage: &storage.DB{Base: "http://api.test", Secret: adminKey, Now: time.Now},
+			Media: ms.MediaRepo(), Blobs: ms.BlobRepo(), Videos: ms.VideoRepo(), Events: events, Access: ms.Access(),
+			Mux: &usecasetest.FakeMux{}, Uploads: ms.UploadRepo(), Secret: adminKey, MaxVideosPerDay: 20, MaxDurationSeconds: 120,
+			Now: time.Now}},
 		Push:  &v1.Push{UC: &push.UseCase{Tokens: devices, Pusher: &usecasetest.Pushes{}}, AdminKey: adminKey},
 		Pulse: &v1.Pulse{UC: &pulse.UseCase{Repo: usecasetest.NewPulse(), Secret: "k", Now: time.Now}},
 		Game: &v1.Game{UC: &game.UseCase{Game: gm.GameRepo(), Capsules: gm.CapsuleRepo(), Friends: fr.FriendRepo(),
@@ -351,7 +358,8 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 		if route == "/admin" || strings.HasPrefix(route, "/admin/venues") || route == "/admin/console.js" {
 			return nil
 		}
-		served[method+" "+route] = true
+		// A chi tail (/media/files/*) is a {key} path in OpenAPI; the key may hold slashes.
+		served[method+" "+strings.Replace(route, "/*", "/{key}", 1)] = true
 		return nil
 	})
 	if err != nil {

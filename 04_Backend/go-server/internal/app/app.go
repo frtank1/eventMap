@@ -20,6 +20,7 @@ import (
 	v1 "github.com/frtank1/eventmap/backend/internal/controller/http/v1"
 	"github.com/frtank1/eventmap/backend/internal/repo/persistent"
 	"github.com/frtank1/eventmap/backend/internal/repo/static"
+	"github.com/frtank1/eventmap/backend/internal/repo/storage"
 	"github.com/frtank1/eventmap/backend/internal/repo/webapi"
 	"github.com/frtank1/eventmap/backend/internal/usecase"
 	"github.com/frtank1/eventmap/backend/internal/usecase/account"
@@ -28,6 +29,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/friends"
 	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
+	"github.com/frtank1/eventmap/backend/internal/usecase/media"
 	"github.com/frtank1/eventmap/backend/internal/usecase/pulse"
 	"github.com/frtank1/eventmap/backend/internal/usecase/push"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
@@ -66,6 +68,13 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 		return nil, err
 	}
 	var pusher usecase.Pusher = fcm // a nil *FCM sends nothing
+	// S3/R2 when S3_* are set, else the database fallback behind PUBLIC_BASE_URL (as Kotlin).
+	var store usecase.Storage = &storage.DB{Base: cfg.PublicBaseURL, Secret: cfg.AdminKey, Now: now}
+	if s3 := storage.NewS3(cfg.S3Endpoint, cfg.S3Region, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3PublicBase); s3 != nil {
+		store = s3
+	}
+	_, isS3 := store.(*storage.S3)
+	log.Info("media", "s3", isS3, "video", cfg.VideoProvider)
 	log.Info("push", "fcm", fcm != nil)
 	accounts := &account.UseCase{Users: acc, Tokens: acc.RefreshTokens(), JWT: jwt, Passwords: passwords.New(),
 		Organizers: acc.Organizers(), Subscriptions: acc.Subscriptions(), Notifications: acc.Notifications(),
@@ -86,6 +95,11 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 			XP: acc.XP(), Notifications: acc.Notifications(), Secret: cfg.AdminKey}},
 		Friends: &v1.Friends{Now: now, UC: &friends.UseCase{Friends: acc.Friends(), Invitations: acc.Invitations(),
 			Events: eventRepo, Users: acc, Attendance: acc.Attendance(), Notifications: acc.Notifications(), Push: pusher}},
+		Media: &v1.Media{UC: &media.UseCase{Storage: store, Media: eventRepo.Media(), Blobs: eventRepo.Blobs(),
+			Videos: eventRepo.Videos(), Events: eventRepo, Access: eventRepo.MediaAccess(), Uploads: eventRepo.MuxUploads(),
+			Mux:   webapi.NewMux(cfg.MuxTokenID, cfg.MuxTokenSecret, cfg.MuxWebhookSecret, cfg.MuxSigningKeyID, cfg.MuxSigningPrivateKey),
+			MuxOn: cfg.VideoProvider == "mux", Secret: cfg.AdminKey, MaxVideosPerDay: cfg.MuxMaxUploadsPerDay,
+			MaxDurationSeconds: cfg.MuxMaxDurationSeconds, Now: now}},
 		Push:  &v1.Push{UC: &push.UseCase{Tokens: acc.DeviceTokens(), Pusher: pusher}, AdminKey: cfg.AdminKey},
 		Pulse: &v1.Pulse{UC: &pulse.UseCase{Repo: eventRepo.Pulse(), Secret: cfg.AdminKey, Now: now}},
 		Game:  &v1.Game{UC: &game.UseCase{Game: acc.Game(), Capsules: acc.Capsules(), Friends: acc.Friends(), Users: acc, Now: now}},

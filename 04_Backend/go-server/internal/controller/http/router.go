@@ -32,6 +32,7 @@ type Deps struct {
 	Game        *v1.Game
 	Pulse       *v1.Pulse
 	Push        *v1.Push
+	Media       *v1.Media
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -152,6 +153,18 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Post("/map/ping", d.Pulse.Ping)
 
 		r.With(auth).Post("/push/register", d.Push.Register)
+
+		md, opt := d.Media, middleware.OptionalAuth(d.Verifier)
+		r.With(opt).Get("/events/{id}/media", md.EventMedia)
+		r.With(opt).Get("/media/{id}", md.Get)
+		r.With(auth).Post("/media/presign", md.Presign)
+		r.With(auth).Post("/media/confirm", md.Confirm)
+		r.Put("/media/upload/*", md.Upload)
+		r.Get("/media/files/*", md.File)
+		r.With(opt).Get("/videos/now", md.Feed)
+		r.With(auth).Post("/videos/{id}/react", md.React)
+		r.With(auth).Post("/videos", md.CreateVideo)
+		r.Post("/webhooks/mux", md.MuxWebhook)
 		r.Post("/admin/push/test", d.Push.Test)
 
 		r.Post("/auth/register", a.Register)
