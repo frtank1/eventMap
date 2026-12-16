@@ -33,7 +33,7 @@ func bearer(r *http.Request) (string, bool) {
 }
 
 func challenge(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="eventmap"`)
+	w.Header().Set("WWW-Authenticate", "Bearer realm=eventmap")
 	w.WriteHeader(http.StatusUnauthorized)
 }
 

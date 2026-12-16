@@ -1,0 +1,580 @@
+openapi: 3.1.0
+info:
+  title: EventMap API (Go server, phase 1)
+  version: "1.0.0"
+  description: |
+    The same contract as the Kotlin (Ktor) server: paths, statuses and JSON shapes match, so the
+    web and mobile clients do not change. Fields equal to their default are omitted from
+    responses (kotlinx encodeDefaults = false); the plan editor API writes every field.
+    Errors are `{"error":{"code","message"}}`; a 500 never carries the cause.
+    Phase 2 routes (auth, social, tickets, media, …) are still served by the Kotlin server.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: system
+  - name: events
+  - name: suggestions
+  - name: admin
+  - name: world
+  - name: venues
+  - name: map-reports
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (HS256, access token; refresh tokens are refused)
+    adminKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+  responses:
+    Unauthorized:
+      description: "No or invalid token. Empty body, `WWW-Authenticate: Bearer realm=eventmap`."
+    Forbidden:
+      description: "Missing or wrong admin key."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    BadRequest:
+      description: "Invalid input."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooLarge:
+      description: "Body over the limit."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    RateLimited:
+      description: "Too many requests from this client or in total; `Retry-After: 3600`."
+      headers:
+        Retry-After: { schema: { type: integer, example: 3600 } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  parameters:
+    EventId: { name: id, in: path, required: true, schema: { type: string } }
+    BuildingId:
+      name: buildingId
+      in: path
+      required: true
+      schema: { type: string, pattern: "^(landmark:[a-z][a-z0-9-]{0,63}|osm:(way|relation):[1-9][0-9]{0,19})$" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: BAD_REQUEST }
+            message: { type: string, example: Некорректный запрос }
+    Status:
+      type: object
+      properties: { status: { type: string, example: pending } }
+    Location:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number }
+        lng: { type: number }
+        name: { type: string, default: "" }
+    Price:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [free, paid, unknown] }
+        amount: { type: integer, default: 0 }
+        currency: { type: string, default: KZT }
+    Venue:
+      type: object
+      required: [buildingId]
+      properties:
+        buildingId: { type: string }
+        floorId: { type: [string, "null"] }
+        roomId: { type: [string, "null"] }
+    Recurrence:
+      type: object
+      required: [weekdays, until]
+      properties:
+        weekdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "ISO weekdays" }
+        until: { type: string, format: date, description: "Astana calendar date" }
+    Area:
+      type: object
+      required: [polygon]
+      properties:
+        polygon:
+          type: array
+          description: "[lng, lat] pairs, 3..200"
+          items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+        entrances:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [lng, lat]
+            properties:
+              lng: { type: number }
+              lat: { type: number }
+              name: { type: string, default: "" }
+    Event:
+      type: object
+      description: "Public event. Contacts and moderation fields never appear here."
+      required: [id, title, description, category, status, startAt, endAt, location, price, goingCount, liveViewers, ratingAvg, ratingCount]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: "{ type: string }"
+        category: { type: string }
+        status: { type: string }
+        startAt: { type: string, description: "ISO-8601 instant with offset" }
+        endAt: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        price: { $ref: "#/components/schemas/Price" }
+        goingCount: { type: integer }
+        liveViewers: { type: integer }
+        ratingAvg: { type: number }
+        ratingCount: { type: integer }
+        cover: { type: [string, "null"] }
+        organizerId: { type: string, default: "" }
+        organizerName: { type: string, default: "" }
+        commentsCount: { type: integer, default: 0 }
+        kind: { type: string, enum: [planned, gathering, live_signal, private], default: planned }
+        sourceType: { type: string, enum: [organizer, business, government, initiator, witness, editorial, guest], default: initiator }
+        visibility: { type: string, enum: [public, unlisted, invite], default: public }
+        joinPolicy: { type: string, enum: [open, approval, invite], default: open }
+        audience: { type: string, enum: [everyone, family, adults], default: everyone }
+        minAge: { type: [integer, "null"] }
+        capacity: { type: [integer, "null"] }
+        expiresAtMs: { type: [integer, "null"], format: int64 }
+        confirmationCount: { type: integer, default: 0 }
+        interestCount: { type: integer, default: 0 }
+        venue: { oneOf: [ { $ref: "#/components/schemas/Venue" }, { type: "null" } ] }
+        presentation: { type: string, enum: [S, M, L], default: S }
+        area: { oneOf: [ { $ref: "#/components/schemas/Area" }, { type: "null" } ] }
+        recurrence: { oneOf: [ { $ref: "#/components/schemas/Recurrence" }, { type: "null" } ] }
+        sceneTemplate: { type: [string, "null"], enum: [concert, fair, run, mall_sale, null] }
+        sceneParams: { type: [string, "null"], description: "JSON object as a string, up to 8 KiB" }
+        sourceUrl: { type: [string, "null"], format: uri }
+        sourceName: { type: [string, "null"] }
+    CreateEvent:
+      type: object
+      description: |
+        POST /events and PATCH /events/{id}. A PATCH without any of presentation, area,
+        recurrence, sourceUrl, sourceName (an app older than V17) keeps the stored values.
+      properties:
+        title: { type: string }
+        description: "{ type: string }"
+        coverMediaId: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        startAt: { type: string }
+        endAt: { type: string }
+        category: { type: string }
+        price: { $ref: "#/components/schemas/Price" }
+        limit: { type: integer, description: "capacity" }
+        kind: { type: string }
+        sourceType: { type: string }
+        visibility: { type: string }
+        joinPolicy: { type: string }
+        audience: { type: string }
+        minAge: { type: integer }
+        expiresAtMs: { type: integer, format: int64 }
+        proofMediaId: { type: string }
+        venue: { $ref: "#/components/schemas/Venue" }
+        clearVenue: { type: boolean }
+        presentation: { type: string, enum: [S, M] , description: "L only on request through moderators" }
+        area: { $ref: "#/components/schemas/Area" }
+        recurrence: { $ref: "#/components/schemas/Recurrence" }
+        sourceUrl: { type: string }
+        sourceName: { type: string }
+    Suggestion:
+      type: object
+      required: [title, category, startAt, location]
+      properties:
+        title: { type: string, maxLength: 120 }
+        description: "{ type: string, maxLength: 2000 }"
+        category: { type: string, enum: [sport, music, market, discovery, route, quest, community, newyear, kids, art, theatre, education] }
+        startAt: { type: string }
+        endAt: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        buildingId: { type: string }
+        price: { $ref: "#/components/schemas/Price" }
+        sourceUrl: { type: string }
+        contact: { type: string, maxLength: 200, description: "Seen by moderators only, erased after the decision" }
+        website: { type: string, description: "Bot trap; must stay empty" }
+    AdminEvent:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: "{ type: string }"
+        category: { type: string }
+        startAt: { type: string }
+        endAt: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        price: { $ref: "#/components/schemas/Price" }
+        sourceType: { type: string }
+        moderationStatus: { type: string, enum: [pending, published, rejected, expired] }
+        createdAtMs: { type: integer, format: int64 }
+        sourceUrl: { type: [string, "null"] }
+        sourceName: { type: [string, "null"] }
+        contact: { type: [string, "null"] }
+        buildingId: { type: [string, "null"] }
+        reviewedAtMs: { type: [integer, "null"] }
+        rejectReason: { type: [string, "null"] }
+    CuratedRow:
+      type: object
+      required: [id, title, category, lat, lng, startAt]
+      properties:
+        id: { type: string, pattern: "^[A-Za-z0-9_-]{1,90}$" }
+        title: { type: string }
+        category: { type: string }
+        lat: { type: number }
+        lng: { type: number }
+        startAt: { type: string }
+        endAt: { type: [string, "null"] }
+        place: { type: string }
+        address: { type: string }
+        price: { type: string, example: "от 2 500 ₸" }
+        description: "{ type: string }"
+        url: { type: string, description: "required source link" }
+        source: { type: string }
+    ImportReport:
+      type: object
+      properties:
+        created: { type: integer }
+        updated: { type: integer }
+        skipped:
+          type: array
+          items: { type: object, properties: { id: { type: string }, reason: { type: string } } }
+    PlanPoint:
+      type: object
+      properties: { x: { type: number }, y: { type: number } }
+    VenueBuilding:
+      type: object
+      required: [buildingId, revision, name]
+      properties:
+        schemaVersion: { type: integer, const: 1, default: 1 }
+        buildingId: { type: string }
+        revision: { type: string }
+        name: { type: string }
+        floors:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [id, name, order]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              order: { type: integer }
+              plan:
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    properties:
+                      width: { type: number }
+                      height: { type: number }
+                      outline: { type: array, items: { $ref: "#/components/schemas/PlanPoint" } }
+              rooms:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    polygon: { type: array, items: { $ref: "#/components/schemas/PlanPoint" } }
+    VenueEditState:
+      type: object
+      properties:
+        version: { type: integer, format: int64 }
+        draft: { $ref: "#/components/schemas/VenueBuilding" }
+        published: { oneOf: [ { $ref: "#/components/schemas/VenueBuilding" }, { type: "null" } ] }
+        history:
+          type: array
+          items: { type: object, properties: { revision: { type: string }, publishedAtMs: { type: integer, format: int64 } } }
+    MapReport:
+      type: object
+      required: [kind, lat, lng]
+      properties:
+        kind: { type: string, enum: [wrong_address, missing_building, demolished, new_building, wrong_entrance, other] }
+        lat: { type: number }
+        lng: { type: number }
+        buildingId: { type: string }
+        placeTitle: { type: string, maxLength: 120 }
+        shownAddress: { type: string, maxLength: 202 }
+        comment: { type: string, maxLength: 1000, description: "required for wrong_address and other" }
+        contact: { type: string, maxLength: 200 }
+        dataRelease: { type: string }
+        website: { type: string, description: "Bot trap; must stay empty" }
+    AdminMapReport:
+      allOf:
+        - $ref: "#/components/schemas/MapReport"
+        - type: object
+          properties:
+            id: { type: string }
+            status: { type: string, enum: [open, fixed, rejected] }
+            resolution: { type: [string, "null"] }
+            resolvedAtMs: { type: [integer, "null"] }
+            createdAtMs: { type: integer, format: int64 }
+    Decision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string }
+        reason: { type: string, maxLength: 1000 }
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: "Liveness (Render health check)"
+      responses: { "200": { description: "OK", content: { text/plain: { schema: { type: string, const: OK } } } } }
+  /ready:
+    get:
+      tags: [system]
+      summary: "Readiness — the database answers (new in the Go server)"
+      responses:
+        "200": { description: "READY" }
+        "503": { description: "Database unavailable" }
+  /events:
+    get:
+      tags: [events]
+      summary: "Published public events on the map"
+      parameters:
+        - { name: bbox, in: query, schema: { type: string, example: "50.9,71.1,51.4,71.9" }, description: "swLat,swLng,neLat,neLng" }
+        - { name: categories, in: query, schema: { type: string }, description: "comma-separated" }
+        - { name: price, in: query, schema: { type: string, enum: [free, paid] } }
+        - { name: buildingId, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "Events", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Event" } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [events]
+      summary: "Create an event (account)"
+      security: [ { bearer: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CreateEvent" } } } }
+      responses:
+        "201": { description: "Created", content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events/my:
+    get:
+      tags: [events]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "My events", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Event" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events/{id}:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    get:
+      tags: [events]
+      responses:
+        "200": { description: "Event", content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } } }
+        "404": { description: "EVENT_NOT_FOUND" }
+    patch:
+      tags: [events]
+      security: [ { bearer: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CreateEvent" } } } }
+      responses:
+        "200": { description: "Updated", content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "Only the creator edits" }
+        "404": { description: "EVENT_NOT_FOUND" }
+    delete:
+      tags: [events]
+      security: [ { bearer: [] } ]
+      responses:
+        "204": { description: "Deleted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "Only the creator deletes" }
+        "404": { description: "EVENT_NOT_FOUND" }
+  /events/{id}/signals/{type}:
+    post:
+      tags: [events]
+      summary: "Toggle a confirm / interest signal"
+      security: [ { bearer: [] } ]
+      parameters:
+        - { $ref: "#/components/parameters/EventId" }
+        - { name: type, in: path, required: true, schema: { type: string, enum: [confirm, interest] } }
+      responses:
+        "200":
+          description: "New state"
+          content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, count: { type: integer } } } } }
+        "400": { description: "BAD_SIGNAL" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events/{id}/join:
+    post:
+      tags: [events]
+      security: [ { bearer: [] } ]
+      parameters: [ { $ref: "#/components/parameters/EventId" } ]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } } }
+      responses:
+        "200": { description: "Request status", content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+        "403": { description: "INVITE_REQUIRED" }
+        "404": { description: "EVENT_NOT_FOUND" }
+  /events/{id}/join/review:
+    post:
+      tags: [events]
+      security: [ { bearer: [] } ]
+      parameters: [ { $ref: "#/components/parameters/EventId" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [userId, approve], properties: { userId: { type: string }, approve: { type: boolean } } }
+      responses:
+        "200": { description: "New status", content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+        "403": { description: "Not the owner or no request" }
+  /events/suggestions:
+    post:
+      tags: [suggestions]
+      summary: "«Предложить событие» without an account"
+      description: "Body up to 16 KiB. Limits — 5 per client and 300 in total per hour. Duplicates and the bot trap answer 202 and keep nothing new."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Suggestion" } } } }
+      responses:
+        "202": { description: "Queued for moderation (`Cache-Control: no-store`)", content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: "QUEUE_FULL (500 pending)" }
+  /admin/api/events:
+    get:
+      tags: [admin]
+      security: [ { adminKey: [] } ]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, published, rejected, expired], default: pending } }
+      responses:
+        "200": { description: "Queue (contacts visible)", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminEvent" } } } } }
+        "400": { description: "INVALID_STATUS" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/events/{id}/review:
+    post:
+      tags: [admin]
+      security: [ { adminKey: [] } ]
+      parameters: [ { $ref: "#/components/parameters/EventId" } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } } }
+      responses:
+        "200": { description: "Decided; the guest contact is erased", content: { application/json: { schema: { $ref: "#/components/schemas/AdminEvent" } } } }
+        "400": { description: "decision: approved | rejected" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "NOT_PENDING" }
+        "422": { description: "INVALID_EVENT (fails validation at publication time)" }
+  /admin/api/events/import:
+    post:
+      tags: [admin]
+      summary: "Editorial import (up to 500 rows, 2 MiB); re-import updates by id"
+      security: [ { adminKey: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CuratedRow" } } } } }
+      responses:
+        "200": { description: "Report", content: { application/json: { schema: { $ref: "#/components/schemas/ImportReport" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+  /world/manifest.json:
+    get:
+      tags: [world]
+      summary: "3D city package manifest (`Access-Control-Allow-Origin: *`, `Cache-Control: no-cache`)"
+      responses: { "200": { description: "Manifest" } }
+  /world/places-manifest.json:
+    get:
+      tags: [world]
+      responses: { "200": { description: "Places manifest" }, "404": { description: "Not deployed" } }
+  /world/assets/{file}:
+    get:
+      tags: [world]
+      summary: "Content-addressed asset (immutable, cached for a year)"
+      parameters: [ { name: file, in: path, required: true, schema: { type: string, pattern: "^[a-f0-9]{64}\\.json$" } } ]
+      responses: { "200": { description: "Asset" }, "404": { description: "Unknown or malformed name" } }
+  /venues/{buildingId}:
+    get:
+      tags: [venues]
+      summary: "Published plan, or the deployed default"
+      parameters: [ { $ref: "#/components/parameters/BuildingId" } ]
+      responses:
+        "200": { description: "Building", content: { application/json: { schema: { $ref: "#/components/schemas/VenueBuilding" } } } }
+        "400": { description: "INVALID_BUILDING" }
+        "404": { description: "BUILDING_NOT_FOUND" }
+  /admin/api/venues:
+    get:
+      tags: [admin, venues]
+      security: [ { adminKey: [] } ]
+      responses:
+        "200": { description: "Buildings with a plan or a default (all fields written)" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/venues/{buildingId}:
+    get:
+      tags: [admin, venues]
+      security: [ { adminKey: [] } ]
+      parameters: [ { $ref: "#/components/parameters/BuildingId" } ]
+      responses:
+        "200": { description: "Edit state", content: { application/json: { schema: { $ref: "#/components/schemas/VenueEditState" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "NOT_FOUND" }
+  /admin/api/venues/{buildingId}/draft:
+    put:
+      tags: [admin, venues]
+      security: [ { adminKey: [] } ]
+      parameters: [ { $ref: "#/components/parameters/BuildingId" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, building]
+              properties: { expectedVersion: { type: integer, format: int64 }, building: { $ref: "#/components/schemas/VenueBuilding" } }
+      responses:
+        "200": { description: "Saved", content: { application/json: { schema: { $ref: "#/components/schemas/VenueEditState" } } } }
+        "400": { description: "INVALID_PLAN or malformed body" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "VERSION_CONFLICT" }
+        "413": { description: "Body over 1 MiB" }
+  /admin/api/venues/{buildingId}/publications:
+    post:
+      tags: [admin, venues]
+      security: [ { adminKey: [] } ]
+      parameters: [ { $ref: "#/components/parameters/BuildingId" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [expectedVersion], properties: { expectedVersion: { type: integer, format: int64 } } } } }
+      responses:
+        "200": { description: "Published (`Cache-Control: no-store`)", content: { application/json: { schema: { $ref: "#/components/schemas/VenueEditState" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "VERSION_CONFLICT or REFERENCES_REMOVED" }
+  /admin/api/venues/{buildingId}/revisions/{revision}:
+    get:
+      tags: [admin, venues]
+      security: [ { adminKey: [] } ]
+      parameters:
+        - { $ref: "#/components/parameters/BuildingId" }
+        - { name: revision, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "Published revision", content: { application/json: { schema: { $ref: "#/components/schemas/VenueBuilding" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "NOT_FOUND" }
+  /map/reports:
+    post:
+      tags: [map-reports]
+      summary: "«Неточность на карте» without an account"
+      description: "Body up to 8 KiB; 10 per client and 500 in total per hour; same kind within 15 m or the same building is one item."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MapReport" } } } }
+      responses:
+        "202": { description: "Accepted", content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: "QUEUE_FULL (1000 open)" }
+  /admin/api/map-reports:
+    get:
+      tags: [admin, map-reports]
+      security: [ { adminKey: [] } ]
+      parameters: [ { name: status, in: query, schema: { type: string, enum: [open, fixed, rejected], default: open } } ]
+      responses:
+        "200": { description: "Queue (contacts visible)", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminMapReport" } } } } }
+        "400": { description: "INVALID_STATUS" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/map-reports/{id}/resolve:
+    post:
+      tags: [admin, map-reports]
+      security: [ { adminKey: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } } }
+      responses:
+        "200": { description: "Closed; the contact is erased", content: { application/json: { schema: { $ref: "#/components/schemas/AdminMapReport" } } } }
+        "400": { description: "decision: fixed | rejected" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "NOT_OPEN" }

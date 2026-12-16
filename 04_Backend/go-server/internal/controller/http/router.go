@@ -28,6 +28,17 @@ type Deps struct {
 }
 
 func NewRouter(d Deps) http.Handler {
+	r := Routes(d)
+	return otelhttp.NewHandler(r, "eventmap", otelhttp.WithSpanNameFormatter(func(_ string, req *http.Request) string {
+		if rc := chi.RouteContext(req.Context()); rc != nil && rc.RoutePattern() != "" {
+			return req.Method + " " + rc.RoutePattern()
+		}
+		return req.Method
+	}))
+}
+
+// Routes is the route table without tracing; tests walk it to keep api/openapi.yaml complete.
+func Routes(d Deps) chi.Router {
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID, middleware.Logger(d.Log), httpx.Recover)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
@@ -43,7 +54,10 @@ func NewRouter(d Deps) http.Handler {
 	r.Group(func(r chi.Router) {
 		r.Use(httpx.CORS(d.CORSHosts))
 		// Health check for Render: 200 without database or auth.
-		r.Get("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("OK")) })
+		r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+			_, _ = w.Write([]byte("OK"))
+		})
 		// Readiness: the database answers. New in the Go server.
 		r.Get("/ready", func(w http.ResponseWriter, req *http.Request) {
 			if err := d.Ready(req.Context()); err != nil {
@@ -83,10 +97,5 @@ func NewRouter(d Deps) http.Handler {
 			r.Post("/admin/map-reports/{id}/resolve", m.ResolveReport)
 		}
 	})
-	return otelhttp.NewHandler(r, "eventmap", otelhttp.WithSpanNameFormatter(func(_ string, req *http.Request) string {
-		if rc := chi.RouteContext(req.Context()); rc != nil && rc.RoutePattern() != "" {
-			return req.Method + " " + rc.RoutePattern()
-		}
-		return req.Method
-	}))
+	return r
 }

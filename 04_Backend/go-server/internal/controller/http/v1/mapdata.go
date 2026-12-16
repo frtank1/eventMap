@@ -92,8 +92,8 @@ func (h *MapData) consoleFile(file, contentType string) http.HandlerFunc {
 func (h *MapData) MountConsole(r chi.Router) {
 	r.Get("/admin", h.consoleFile("index.html", "text/html; charset=UTF-8"))
 	r.Get("/admin/venues", h.consoleFile("index.html", "text/html; charset=UTF-8"))
-	r.Get("/admin/venues.js", h.consoleFile("editor.js", "application/javascript; charset=UTF-8"))
-	r.Get("/admin/console.js", h.consoleFile("console.js", "application/javascript; charset=UTF-8"))
+	r.Get("/admin/venues.js", h.consoleFile("editor.js", "application/javascript"))
+	r.Get("/admin/console.js", h.consoleFile("console.js", "application/javascript"))
 	r.Get("/admin/venues.css", h.consoleFile("editor.css", "text/css; charset=UTF-8"))
 }
 

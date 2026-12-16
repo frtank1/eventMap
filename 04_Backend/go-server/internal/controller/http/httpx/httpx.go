@@ -38,7 +38,7 @@ func JSON(w http.ResponseWriter, status int, v any) {
 		status = http.StatusInternalServerError
 		body, _ = kjson.Marshal(ErrorBody{ErrorDetail{"INTERNAL", "Внутренняя ошибка сервера"}})
 	}
-	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
@@ -208,7 +208,7 @@ func JSONAll(w http.ResponseWriter, status int, v any) {
 		Error(w, http.StatusInternalServerError, "INTERNAL", "Внутренняя ошибка сервера")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }

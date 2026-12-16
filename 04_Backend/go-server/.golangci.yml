@@ -1,0 +1,35 @@
+# golangci-lint v2. Runs in CI (job "go-backend"); locally: make lint.
+version: "2"
+run:
+  timeout: 5m
+  build-tags: [integration]
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - revive
+    - sqlclosecheck
+    - unconvert
+    - unparam
+  settings:
+    revive:
+      rules:
+        - name: exported
+          disabled: true   # comments on exported names where they help, not on every one
+    gosec:
+      excludes:
+        - G115             # int conversions are bounded by validation before they happen
+  exclusions:
+    generated: strict      # sqlc output in internal/repo/persistent/dbq
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, bodyclose, unparam]
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/frtank1/eventmap]

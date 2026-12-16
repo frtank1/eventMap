@@ -5,10 +5,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	httpctl "github.com/frtank1/eventmap/backend/internal/controller/http"
 	"github.com/frtank1/eventmap/backend/internal/controller/http/httpx"
@@ -247,7 +251,7 @@ func TestWorldIsPublicAndImmutable(t *testing.T) {
 func TestAuthAndErrorsLookLikeKtor(t *testing.T) {
 	s := newServer(t, 1, 1)
 	if got := s.do("GET", "/events/my", ""); got.code != 401 || got.body != "" ||
-		got.header.Get("WWW-Authenticate") != `Bearer realm="eventmap"` {
+		got.header.Get("WWW-Authenticate") != `Bearer realm=eventmap` {
 		t.Fatalf("no token: %d %q %v", got.code, got.body, got.header)
 	}
 	if got := s.do("GET", "/events/my", "", "Authorization", "Bearer nonsense"); got.code != 401 {
@@ -286,3 +290,54 @@ func TestCreateEventEndToEndThroughTheRouter(t *testing.T) {
 		t.Fatalf("stored: %+v", list)
 	}
 }
+
+// Every API route is described in api/openapi.yaml and the spec names no route that is gone.
+// The admin console pages (HTML/JS/CSS) are not API and are left out of the spec.
+func TestOpenAPICoversEveryRoute(t *testing.T) {
+	spec, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inSpec := map[string]bool{}
+	var path string
+	for _, line := range strings.Split(string(spec), "\n") {
+		if m := specPath.FindStringSubmatch(line); m != nil {
+			path = m[1]
+			continue
+		}
+		if m := specMethod.FindStringSubmatch(line); m != nil && path != "" {
+			inSpec[strings.ToUpper(m[1])+" "+path] = true
+		}
+		if strings.HasPrefix(line, "components:") {
+			path = ""
+		}
+	}
+	routes := httpctl.Routes(httpctl.Deps{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), MapDataHere: true,
+		Events: &v1.Events{}, MapData: &v1.MapData{}})
+	served := map[string]bool{}
+	err = chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if route == "/admin" || strings.HasPrefix(route, "/admin/venues") || route == "/admin/console.js" {
+			return nil
+		}
+		served[method+" "+route] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for r := range served {
+		if !inSpec[r] {
+			t.Errorf("not in api/openapi.yaml: %s", r)
+		}
+	}
+	for r := range inSpec {
+		if !served[r] {
+			t.Errorf("in api/openapi.yaml but not served: %s", r)
+		}
+	}
+}
+
+var (
+	specPath   = regexp.MustCompile(`^  (/[^:]*):\s*$`)
+	specMethod = regexp.MustCompile(`^    (get|post|put|patch|delete):`)
+)

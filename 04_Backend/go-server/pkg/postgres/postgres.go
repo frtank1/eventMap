@@ -10,9 +10,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"io/fs"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"time"
 

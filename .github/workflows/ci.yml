@@ -70,6 +70,72 @@ jobs:
             PGURL=postgresql://venue_qa:local-venue-qa-only@127.0.0.1:5432/eventmap_smoke \
             .github/scripts/server-smoke.sh || { echo "--- server.log ---"; tail -150 04_Backend/server/server.log; exit 1; }
 
+  go-backend:
+    name: Go server (lint, tests, PostgreSQL, smoke)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 04_Backend/go-server
+    services:
+      # Disposable CI database, same throwaway credentials as the Kotlin job.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: venue_qa
+          POSTGRES_PASSWORD: local-venue-qa-only
+          POSTGRES_DB: go_it
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd "pg_isready -U venue_qa -d go_it"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 04_Backend/go-server/go.mod
+          cache-dependency-path: 04_Backend/go-server/go.sum
+
+      - name: Embedded data (world, venues, admin console)
+        run: make assets
+
+      - name: sqlc output matches the queries
+        run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
+
+      - name: Vet
+        run: go vet -tags integration ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          working-directory: 04_Backend/go-server
+
+      - name: Unit tests
+        run: go test -race ./...
+
+      - name: Integration tests (PostgreSQL)
+        env:
+          TEST_DATABASE_URL: postgres://venue_qa:local-venue-qa-only@127.0.0.1:5432/go_it?sslmode=disable
+        run: go test -race -tags integration -count=1 ./internal/repo/...
+
+      - name: Server smoke on PostgreSQL (same script as the Kotlin job)
+        env:
+          PGPASSWORD: local-venue-qa-only
+        run: |
+          psql -h 127.0.0.1 -U venue_qa -d go_it -c "CREATE DATABASE go_smoke"
+          go build -o bin/server ./cmd/app
+          export ADMIN_KEY="ci-$(openssl rand -hex 12)"
+          DATABASE_URL="postgres://venue_qa:local-venue-qa-only@127.0.0.1:5432/go_smoke?sslmode=disable" \
+            APP_ENV=dev PORT=8080 nohup bin/server > server.log 2>&1 &
+          cd ../..
+          BASE=http://127.0.0.1:8080 .github/scripts/server-smoke.sh \
+            || { echo "--- server.log ---"; tail -150 04_Backend/go-server/server.log; exit 1; }
+
+      - name: Docker image builds
+        working-directory: 04_Backend
+        run: docker build -q -f go-server/Dockerfile -t eventmap-go:ci .
+
   app-tests:
     name: App (JVM tests)
     runs-on: ubuntu-latest

@@ -35,11 +35,11 @@ func marshal(v any, all bool) ([]byte, error) {
 type Raw []byte
 
 type field struct {
-	index   int
-	name    string
-	hasDef  bool
-	def     string
-	inline  bool
+	index  int
+	name   string
+	hasDef bool
+	def    string
+	inline bool
 }
 
 var cache sync.Map // reflect.Type -> []field

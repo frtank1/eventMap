@@ -252,7 +252,7 @@ func TestEditorialImportPublishesWithSourceAndUpdatesByID(t *testing.T) {
 func TestParsePriceText(t *testing.T) {
 	cases := map[string]entity.Money{
 		"от 2 500 ₸":         {Type: "paid", Amount: 2500, Currency: "KZT"},
-		"3 000 тенге":   {Type: "paid", Amount: 3000, Currency: "KZT"},
+		"3 000 тенге":        {Type: "paid", Amount: 3000, Currency: "KZT"},
 		"Бесплатно":          {Type: "free", Currency: "KZT"},
 		"вход свободный":     {Type: "free", Currency: "KZT"},
 		"":                   {Type: "unknown", Currency: "KZT"},
