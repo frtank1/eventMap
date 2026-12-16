@@ -215,3 +215,15 @@ type PulseRepo interface {
 	// all in one transaction. It returns false without doing anything when another pass holds the lock.
 	Aggregate(ctx context.Context, dropBeforeMs, sinceMs int64, plan func(PulseSnapshot) PulsePlan, atMs int64) (bool, error)
 }
+
+type DeviceTokenRepo interface {
+	Register(ctx context.Context, userID, token, platform string) error
+	TokensFor(ctx context.Context, userID string) ([]string, error)
+	Delete(ctx context.Context, token string) error
+}
+
+// Pusher delivers a push to every device of a user and returns how many took it.
+// Without FCM settings it is a no-op that returns 0.
+type Pusher interface {
+	SendToUser(ctx context.Context, userID, title, body string, data map[string]string) (int, error)
+}

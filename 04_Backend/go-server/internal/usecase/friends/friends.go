@@ -24,6 +24,14 @@ type UseCase struct {
 	Users         usecase.UserRepo
 	Attendance    usecase.AttendanceRepo
 	Notifications usecase.NotificationRepo
+	// Push is best effort, as in Kotlin: a failed push never fails the request. Nil sends nothing.
+	Push usecase.Pusher
+}
+
+func (u *UseCase) push(ctx context.Context, userID, title, body string) {
+	if u.Push != nil {
+		_, _ = u.Push.SendToUser(ctx, userID, title, body, nil)
+	}
 }
 
 // Rejection is a 422 with a code.
@@ -56,6 +64,7 @@ func (u *UseCase) Request(ctx context.Context, fromID, toID string) error {
 	if !created {
 		return reject("ALREADY", "Заявка уже есть или вы уже друзья")
 	}
+	u.push(ctx, toID, "Новая заявка в друзья", "Вас добавили в друзья в EventMap")
 	_ = u.Notifications.Add(ctx, toID, "subscribe", "🙂 Новая заявка в друзья")
 	return nil
 }
@@ -92,6 +101,7 @@ func (u *UseCase) Wave(ctx context.Context, fromID, toID string) error {
 	if me, err := u.Users.ByID(ctx, fromID); err == nil && me != nil && me.Name != "" {
 		name = me.Name
 	}
+	u.push(ctx, toID, "🫂 "+name+" зовёт с собой", "Открой карту — движ рядом")
 	_ = u.Notifications.Add(ctx, toID, "subscribe", "🫂 "+name+" зовёт с собой — открой карту")
 	return nil
 }
@@ -165,6 +175,9 @@ func (u *UseCase) CreateInvitation(ctx context.Context, organizerID, eventID, te
 	}
 	if err != nil {
 		return nil, err
+	}
+	for _, g := range guests {
+		u.push(ctx, g, "Вас пригласили на событие", e.Title)
 	}
 	return &inv, nil
 }

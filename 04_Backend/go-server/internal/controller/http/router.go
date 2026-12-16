@@ -31,6 +31,7 @@ type Deps struct {
 	Friends     *v1.Friends
 	Game        *v1.Game
 	Pulse       *v1.Pulse
+	Push        *v1.Push
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -149,6 +150,9 @@ func Routes(d Deps) chi.Router {
 
 		r.Get("/map/pulse", d.Pulse.Get)
 		r.With(auth).Post("/map/ping", d.Pulse.Ping)
+
+		r.With(auth).Post("/push/register", d.Push.Register)
+		r.Post("/admin/push/test", d.Push.Test)
 
 		r.Post("/auth/register", a.Register)
 		r.Post("/auth/login", a.Login)

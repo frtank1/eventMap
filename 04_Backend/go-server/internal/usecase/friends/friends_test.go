@@ -211,3 +211,40 @@ func TestInvitationsAndRSVP(t *testing.T) {
 		t.Fatal("no invitation yet")
 	}
 }
+
+func TestPushesGoOutAndNeverFailTheRequest(t *testing.T) {
+	w := setup()
+	pushes := &usecasetest.Pushes{}
+	w.uc.Push = pushes
+	me, friend, guest := w.user("Аня"), w.user("Боря"), w.user("Гость")
+	if err := w.uc.Request(ctx, me, friend); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.uc.Respond(ctx, friend, me, true)
+	if err := w.uc.Wave(ctx, me, friend); err != nil {
+		t.Fatal(err)
+	}
+	e := entity.NewEvent()
+	e.Title, e.OrganizerID = "Свадьба", &me
+	ev, _ := w.events.Create(ctx, e)
+	if _, err := w.uc.CreateInvitation(ctx, me, ev.ID, "", []string{guest}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []usecasetest.Sent{
+		{User: friend, Title: "Новая заявка в друзья", Body: "Вас добавили в друзья в EventMap"},
+		{User: friend, Title: "🫂 Аня зовёт с собой", Body: "Открой карту — движ рядом"},
+		{User: guest, Title: "Вас пригласили на событие", Body: "Свадьба"},
+	}
+	if len(pushes.Log) != len(want) {
+		t.Fatalf("pushes %+v", pushes.Log)
+	}
+	for i := range want {
+		if pushes.Log[i] != want[i] {
+			t.Fatalf("push %d: %+v, want %+v", i, pushes.Log[i], want[i])
+		}
+	}
+	pushes.Fail = errors.New("fcm down")
+	if err := w.uc.Wave(ctx, friend, me); err != nil {
+		t.Fatalf("a failed push does not fail the wave: %v", err)
+	}
+}

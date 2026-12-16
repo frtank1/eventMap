@@ -26,6 +26,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/pulse"
+	"github.com/frtank1/eventmap/backend/internal/usecase/push"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/usecasetest"
 	"github.com/frtank1/eventmap/backend/pkg/jwtauth"
@@ -60,6 +61,7 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 	biz := usecasetest.NewBiz()
 	fr := usecasetest.NewFriends(accounts)
 	gm := usecasetest.NewGame(accounts)
+	devices := usecasetest.NewDevices()
 	accountUC := &account.UseCase{Users: accounts, Tokens: accounts.RefreshTokens(), JWT: jwt,
 		Passwords: usecasetest.PlainPasswords{}, Organizers: accounts.Organizers(), Subscriptions: accounts.Subscriptions(),
 		Notifications: accounts.Notifications(), Ratings: accounts.RatingsRepo(), Attendance: accounts.Attendance(),
@@ -80,6 +82,7 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 			XP: biz.XPRepo(), Notifications: accounts.Notifications(), Secret: adminKey}},
 		Friends: &v1.Friends{Now: time.Now, UC: &friends.UseCase{Friends: fr.FriendRepo(), Invitations: fr.InvitationRepo(),
 			Events: events, Users: accounts, Attendance: accounts.Attendance(), Notifications: accounts.Notifications()}},
+		Push:  &v1.Push{UC: &push.UseCase{Tokens: devices, Pusher: &usecasetest.Pushes{}}, AdminKey: adminKey},
 		Pulse: &v1.Pulse{UC: &pulse.UseCase{Repo: usecasetest.NewPulse(), Secret: "k", Now: time.Now}},
 		Game: &v1.Game{UC: &game.UseCase{Game: gm.GameRepo(), Capsules: gm.CapsuleRepo(), Friends: fr.FriendRepo(),
 			Users: accounts, Now: time.Now}},

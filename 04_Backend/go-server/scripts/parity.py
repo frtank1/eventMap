@@ -692,6 +692,17 @@ if os.environ.get("PARITY_PSQL"):
                          capture_output=True, text=True, check=True).stdout.strip()
     results.append(("same daily ping hash (2 rows, 1 person, 48 hex)", [] if out == "2|1|48" else [f"got {out}"]))
 
+# ---------- push (phase 2c) ----------
+# Neither parity server has FCM settings: sending is a no-op on both, so the count is 0.
+compare("push register without token", "POST", "/push/register", json.dumps({"token": "t"}))
+compare("push register blank", "POST", "/push/register", json.dumps({"token": " "}), me)
+compare("ERR push register missing token", "POST", "/push/register", json.dumps({"platform": "ios"}), me)
+compare("push register", "POST", "/push/register", json.dumps({"token": f"tok-{run}", "platform": "ios"}), me)
+compare("push register default platform", "POST", "/push/register", json.dumps({"token": f"tok2-{run}"}), me)
+compare("push test without key", "POST", "/admin/push/test", json.dumps({"userId": "u", "title": "t", "body": "b"}))
+compare("push test", "POST", "/admin/push/test", json.dumps({"userId": "u", "title": "t", "body": "b"}), admin)
+compare("ERR push test missing body", "POST", "/admin/push/test", json.dumps({"userId": "u", "title": "t"}), admin)
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
@@ -707,7 +718,8 @@ EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/m
             "friend request unknown user", "ERR friend request missing user", "ERR share location without lng",
             "ERR invitation missing event", "invitation unknown guest", "ERR capsule missing lat",
             "capsule create (Kotlin schema mismatch)", "capsules nearby (Kotlin schema mismatch)",
-            "capsule open unknown (Kotlin schema mismatch)", "ERR ping without lng"}
+            "capsule open unknown (Kotlin schema mismatch)", "ERR ping without lng",
+            "ERR push register missing token", "ERR push test missing body"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)

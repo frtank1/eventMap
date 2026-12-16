@@ -111,3 +111,24 @@ func TestCapsulesOnPostgres(t *testing.T) {
 		t.Fatalf("a year later %+v %v", c, err)
 	}
 }
+
+func TestDeviceTokensOnPostgres(t *testing.T) {
+	pool := pgtest.Pool(t)
+	d := persistent.NewAccountRepo(pool).DeviceTokens()
+	if err := d.Register(ctx, "u1", "phone", "android"); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Register(ctx, "u1", "tablet", "ios")
+	_ = d.Register(ctx, "u2", "phone", "ios") // the phone changed hands
+	one, _ := d.TokensFor(ctx, "u1")
+	two, _ := d.TokensFor(ctx, "u2")
+	var platform string
+	_ = pool.QueryRow(ctx, "SELECT platform FROM device_tokens WHERE token = 'phone'").Scan(&platform)
+	if len(one) != 1 || one[0] != "tablet" || len(two) != 1 || platform != "ios" {
+		t.Fatalf("u1 %v, u2 %v, platform %s", one, two, platform)
+	}
+	_ = d.Delete(ctx, "tablet")
+	if left, _ := d.TokensFor(ctx, "u1"); len(left) != 0 {
+		t.Fatalf("deleted: %v", left)
+	}
+}

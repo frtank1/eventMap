@@ -29,6 +29,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/pulse"
+	"github.com/frtank1/eventmap/backend/internal/usecase/push"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/venue"
 	"github.com/frtank1/eventmap/backend/migrations"
@@ -60,6 +61,12 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 	events := eventuc.New(eventRepo, catalog, now)
 	jwt := jwtauth.New(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience)
 	acc := persistent.NewAccountRepo(pool)
+	fcm, err := webapi.NewFCM(cfg.FCMProjectID, cfg.FCMClientEmail, cfg.FCMPrivateKey, acc.DeviceTokens())
+	if err != nil {
+		return nil, err
+	}
+	var pusher usecase.Pusher = fcm // a nil *FCM sends nothing
+	log.Info("push", "fcm", fcm != nil)
 	accounts := &account.UseCase{Users: acc, Tokens: acc.RefreshTokens(), JWT: jwt, Passwords: passwords.New(),
 		Organizers: acc.Organizers(), Subscriptions: acc.Subscriptions(), Notifications: acc.Notifications(),
 		Ratings: acc.Ratings(), Attendance: acc.Attendance(), Events: eventRepo, Business: acc.Business(), Now: now}
@@ -78,7 +85,8 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 		Business: &v1.Business{AdminKey: cfg.AdminKey, UC: &business.UseCase{Business: acc.BusinessAccounts(), Quests: acc.Quests(),
 			XP: acc.XP(), Notifications: acc.Notifications(), Secret: cfg.AdminKey}},
 		Friends: &v1.Friends{Now: now, UC: &friends.UseCase{Friends: acc.Friends(), Invitations: acc.Invitations(),
-			Events: eventRepo, Users: acc, Attendance: acc.Attendance(), Notifications: acc.Notifications()}},
+			Events: eventRepo, Users: acc, Attendance: acc.Attendance(), Notifications: acc.Notifications(), Push: pusher}},
+		Push:  &v1.Push{UC: &push.UseCase{Tokens: acc.DeviceTokens(), Pusher: pusher}, AdminKey: cfg.AdminKey},
 		Pulse: &v1.Pulse{UC: &pulse.UseCase{Repo: eventRepo.Pulse(), Secret: cfg.AdminKey, Now: now}},
 		Game:  &v1.Game{UC: &game.UseCase{Game: acc.Game(), Capsules: acc.Capsules(), Friends: acc.Friends(), Users: acc, Now: now}},
 	}, nil

@@ -32,6 +32,7 @@ tags:
   - name: invitations
   - name: game
   - name: pulse
+  - name: push
 components:
   securitySchemes:
     bearer:
@@ -1615,3 +1616,27 @@ paths:
         "202": { description: "Accepted, empty body" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /push/register:
+    post:
+      tags: [push]
+      security: [ { bearer: [] } ]
+      description: "Register an FCM device token (iOS goes through FCM too). A token registered again moves to the new owner."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string }, platform: { type: string, enum: [android, ios, web], default: android } } } } }
+      responses:
+        "200": { description: "Registered, empty body" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /admin/push/test:
+    post:
+      tags: [push, admin]
+      security: [ { adminKey: [] } ]
+      description: "Send a test push to every device of a user. 0 when FCM is not configured or the user has no devices."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [userId, title, body], properties: { userId: { type: string }, title: { type: string }, body: { type: string } } } } }
+      responses:
+        "200": { description: "Delivered count", content: { application/json: { schema: { type: object, required: [sent], properties: { sent: { type: integer } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }

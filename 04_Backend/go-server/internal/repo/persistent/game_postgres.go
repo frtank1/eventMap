@@ -142,3 +142,22 @@ func (s capsuleRepo) NearbyFor(ctx context.Context, userID string, bbox *entity.
 func (s capsuleRepo) MarkOpened(ctx context.Context, id, by string) error {
 	return s.r.Q.MarkCapsuleOpened(ctx, dbq.MarkCapsuleOpenedParams{ID: id, OpenedBy: &by})
 }
+
+var _ usecase.DeviceTokenRepo = deviceTokens{}
+
+func (r *AccountRepo) DeviceTokens() usecase.DeviceTokenRepo { return deviceTokens{r} }
+
+type deviceTokens struct{ r *AccountRepo }
+
+func (d deviceTokens) Register(ctx context.Context, userID, token, platform string) error {
+	return d.r.Q.RegisterDeviceToken(ctx, dbq.RegisterDeviceTokenParams{Token: token, UserID: userID, Platform: platform,
+		CreatedAtMs: time.Now().UnixMilli()})
+}
+
+func (d deviceTokens) TokensFor(ctx context.Context, userID string) ([]string, error) {
+	return d.r.Q.DeviceTokensOf(ctx, userID)
+}
+
+func (d deviceTokens) Delete(ctx context.Context, token string) error {
+	return d.r.Q.DeleteDeviceToken(ctx, token)
+}
