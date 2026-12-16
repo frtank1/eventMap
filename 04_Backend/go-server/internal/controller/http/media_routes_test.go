@@ -86,3 +86,16 @@ func TestByteRange(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminQueuesThroughTheRouter(t *testing.T) {
+	s := newServer(t, 5, 10)
+	if r := s.do("GET", "/admin/api/business", ""); r.code != 403 || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("without key %d %v", r.code, r.header)
+	}
+	if r := s.do("GET", "/admin/api/quests?status=", "", "X-Admin-Key", adminKey); r.code != 400 || !strings.Contains(r.body, "INVALID_STATUS") {
+		t.Fatalf("empty status %d %s", r.code, r.body)
+	}
+	if r := s.do("GET", "/admin/api/business", "", "X-Admin-Key", adminKey); r.code != 200 || r.body != "[]" {
+		t.Fatalf("empty queue %d %s", r.code, r.body)
+	}
+}

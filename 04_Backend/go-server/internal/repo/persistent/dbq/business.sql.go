@@ -221,6 +221,76 @@ func (q *Queries) BusinessByUser(ctx context.Context, userID string) (BusinessAc
 	return i, err
 }
 
+const businessDocs = `-- name: BusinessDocs :many
+SELECT id, business_id, kind, file_url FROM business_documents WHERE business_id = $1 ORDER BY id
+`
+
+func (q *Queries) BusinessDocs(ctx context.Context, businessID string) ([]BusinessDocument, error) {
+	rows, err := q.db.Query(ctx, businessDocs, businessID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BusinessDocument{}
+	for rows.Next() {
+		var i BusinessDocument
+		if err := rows.Scan(
+			&i.ID,
+			&i.BusinessID,
+			&i.Kind,
+			&i.FileUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const businessesByStatus = `-- name: BusinessesByStatus :many
+SELECT id, user_id, bin, legal_name, brand_name, category, phone, social, status, reject_reason, logo_url, pin_color, animation_id, created_at, reviewed_at FROM business_accounts WHERE status = $1 ORDER BY created_at, id LIMIT 200
+`
+
+// Moderation lists of the admin console. Kotlin had no ORDER BY (heap order); oldest first here.
+func (q *Queries) BusinessesByStatus(ctx context.Context, status string) ([]BusinessAccount, error) {
+	rows, err := q.db.Query(ctx, businessesByStatus, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BusinessAccount{}
+	for rows.Next() {
+		var i BusinessAccount
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Bin,
+			&i.LegalName,
+			&i.BrandName,
+			&i.Category,
+			&i.Phone,
+			&i.Social,
+			&i.Status,
+			&i.RejectReason,
+			&i.LogoUrl,
+			&i.PinColor,
+			&i.AnimationID,
+			&i.CreatedAt,
+			&i.ReviewedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const checkedPoints = `-- name: CheckedPoints :many
 SELECT point_id FROM quest_checkins WHERE run_id = $1
 `
@@ -489,6 +559,30 @@ func (q *Queries) QuestByID(ctx context.Context, id string) (QuestByIDRow, error
 		&i.Finishers,
 	)
 	return i, err
+}
+
+const questIDsByStatus = `-- name: QuestIDsByStatus :many
+SELECT id FROM quests WHERE status = $1 ORDER BY created_at, id LIMIT 200
+`
+
+func (q *Queries) QuestIDsByStatus(ctx context.Context, status string) ([]string, error) {
+	rows, err := q.db.Query(ctx, questIDsByStatus, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const questPoints = `-- name: QuestPoints :many

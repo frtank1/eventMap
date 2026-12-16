@@ -35,6 +35,22 @@ func businessFrom(b dbq.BusinessAccount, docs []dbq.BusinessDocument) entity.Bus
 	return out
 }
 
+func (s businessRepo) ListByStatus(ctx context.Context, status string) ([]entity.Business, error) {
+	rows, err := s.r.Q.BusinessesByStatus(ctx, status)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.Business, 0, len(rows))
+	for _, b := range rows {
+		docs, err := s.r.Q.BusinessDocs(ctx, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, businessFrom(b, docs))
+	}
+	return out, nil
+}
+
 func (s businessRepo) ByUser(ctx context.Context, userID string) (*entity.Business, error) {
 	b, err := s.r.Q.BusinessByUser(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -222,17 +238,15 @@ func (s questRepo) ByID(ctx context.Context, id, viewerID string) (*entity.Quest
 	return &q, nil
 }
 
-func (s questRepo) Nearby(ctx context.Context, bbox *entity.Bbox, viewerID string) ([]entity.Quest, error) {
-	var ids []string
-	var err error
-	if bbox == nil {
-		ids, err = s.r.Q.ActiveQuestIDs(ctx)
-	} else {
-		ids, err = s.r.Q.ActiveQuestIDsInBox(ctx, dbq.ActiveQuestIDsInBoxParams{SwLat: bbox.SwLat, NeLat: bbox.NeLat, SwLng: bbox.SwLng, NeLng: bbox.NeLng})
-	}
+func (s questRepo) ListByStatus(ctx context.Context, status string) ([]entity.Quest, error) {
+	ids, err := s.r.Q.QuestIDsByStatus(ctx, status)
 	if err != nil {
 		return nil, err
 	}
+	return s.byIDs(ctx, ids, "")
+}
+
+func (s questRepo) byIDs(ctx context.Context, ids []string, viewerID string) ([]entity.Quest, error) {
 	out := []entity.Quest{}
 	for _, id := range ids {
 		q, err := s.ByID(ctx, id, viewerID)
@@ -244,6 +258,20 @@ func (s questRepo) Nearby(ctx context.Context, bbox *entity.Bbox, viewerID strin
 		}
 	}
 	return out, nil
+}
+
+func (s questRepo) Nearby(ctx context.Context, bbox *entity.Bbox, viewerID string) ([]entity.Quest, error) {
+	var ids []string
+	var err error
+	if bbox == nil {
+		ids, err = s.r.Q.ActiveQuestIDs(ctx)
+	} else {
+		ids, err = s.r.Q.ActiveQuestIDsInBox(ctx, dbq.ActiveQuestIDsInBoxParams{SwLat: bbox.SwLat, NeLat: bbox.NeLat, SwLng: bbox.SwLng, NeLng: bbox.NeLng})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.byIDs(ctx, ids, viewerID)
 }
 
 // Join is idempotent: two first check-ins at once share one run.

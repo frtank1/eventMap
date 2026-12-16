@@ -103,6 +103,9 @@ def compare(name, method, path, body=None, headers=None, generated=False, kt_pat
             if unordered and ties(ja) and ties(jb):
                 # GET /events has no ORDER BY on either server: the rows come in heap order.
                 ja, jb = sorted(ja, key=lambda e: e["id"]), sorted(jb, key=lambda e: e["id"])
+            elif unordered and all(isinstance(v, list) and all(isinstance(e, dict) and "id" in e for e in v) for v in (ja, jb)):
+                # A list with no defined order on the Kotlin side (the admin queues): compared as a set by id.
+                ja, jb = sorted(ja, key=lambda e: e["id"]), sorted(jb, key=lambda e: e["id"])
             elif ties(ja) and ties(jb) and [e["startAt"] for e in ja] == [e["startAt"] for e in jb]:
                 # Events with the same startAt have no defined order on either server (ORDER BY
                 # start_at only): compare them within a tie by id. Repeated runs in one hour create ties.
@@ -512,6 +515,13 @@ compare("quest review bad decision", "POST", f"/admin/quests/{kqid}/review", jso
 compare("quest review unknown", "POST", "/admin/quests/nope/review", json.dumps({"decision": "approved"}), admin)
 compare("quest approve", "POST", f"/admin/quests/{gqid}/review", json.dumps({"decision": "approved"}), admin,
         kt_path=f"/admin/quests/{kqid}/review", generated=True, also=("businessBrand",))
+# The console's moderation queues: both servers read the same rows (Kotlin in heap order, Go oldest first).
+for st in ("", "?status=pending", "?status=approved", "?status=rejected", "?status=", "?status=nope"):
+    compare(f"admin businesses {st or 'default'}", "GET", f"/admin/api/business{st}", None, admin, unordered=True)
+for st in ("", "?status=active", "?status=rejected", "?status=bogus"):
+    compare(f"admin quests {st or 'default'}", "GET", f"/admin/api/quests{st}", None, admin, unordered=True)
+compare("admin businesses without key", "GET", "/admin/api/business", None)
+compare("admin quests wrong key", "GET", "/admin/api/quests", None, {"X-Admin-Key": "wrong"})
 box = f"{lat - 0.0005},{lng - 0.0005},{lat + 0.0005},{lng + 0.0005}"
 compare("quests nearby", "GET", f"/quests/nearby?bbox={box}", None)
 compare("quests nearby, bad bbox", "GET", "/quests/nearby?bbox=1,2,x", None)

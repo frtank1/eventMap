@@ -50,8 +50,18 @@ func TestBusinessApplyReapplyAndPinOnPostgres(t *testing.T) {
 	if status != "pending" || rr != nil || docs != 1 {
 		t.Fatalf("after re-apply: %s %v docs=%d", status, rr, docs)
 	}
+	queue, err := uc.BusinessQueue(ctx, "pending")
+	if err != nil || len(queue) != 1 || queue[0].ID != first.ID || len(queue[0].Documents) != 1 || queue[0].Documents[0].FileURL != "https://x/1.pdf" {
+		t.Fatalf("moderation queue %+v %v", queue, err)
+	}
 	if _, err := uc.Review(ctx, first.ID, true, nil); err != nil {
 		t.Fatal(err)
+	}
+	if queue, _ := uc.BusinessQueue(ctx, "pending"); len(queue) != 0 {
+		t.Fatal("approved leaves the queue")
+	}
+	if queue, _ := uc.BusinessQueue(ctx, "approved"); len(queue) != 1 {
+		t.Fatal("approved list")
 	}
 	anim, _ := uc.AddAnimation(ctx, "cafe", "Пар", "lottie/steam")
 	_, _ = uc.AddAnimation(ctx, "club", "Диско", "lottie/disco")

@@ -114,6 +114,8 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Get("/business/me", b.Me)
 		r.With(auth).Get("/business/animations", b.Animations)
 		r.With(auth).Patch("/business/pin", b.UpdatePin)
+		r.Get("/admin/api/business", b.AdminBusinesses)
+		r.Get("/admin/api/quests", b.AdminQuests)
 		r.Post("/admin/business/{id}/review", b.Review)
 		r.Post("/admin/animation-sets", b.AddAnimation)
 		r.With(middleware.OptionalAuth(d.Verifier)).Get("/quests/nearby", b.Nearby)

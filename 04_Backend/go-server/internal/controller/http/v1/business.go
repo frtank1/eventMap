@@ -37,6 +37,25 @@ type BusinessDto struct {
 	AnimationID  *string `json:"animationId" kdef:"null"`
 }
 
+// AdminBusinessDto is a moderation queue row: the application with its documents, no pin fields.
+type AdminBusinessDto struct {
+	ID           string           `json:"id"`
+	Status       string           `json:"status"`
+	RejectReason *string          `json:"rejectReason" kdef:"null"`
+	BIN          string           `json:"bin"`
+	LegalName    string           `json:"legalName"`
+	BrandName    string           `json:"brandName"`
+	Category     string           `json:"category"`
+	Phone        *string          `json:"phone" kdef:"null"`
+	Social       *string          `json:"social" kdef:"null"`
+	Documents    []BusinessDocDto `json:"documents" kdef:"[]"`
+}
+
+type BusinessDocDto struct {
+	Kind    string `json:"kind"`
+	FileURL string `json:"fileUrl"`
+}
+
 type PinAnimationDto struct {
 	ID        string `json:"id"`
 	Category  string `json:"category"`
@@ -412,4 +431,65 @@ func (h *Business) ReviewQuest(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.JSON(w, 200, toQuestDto(*q))
 	}
+}
+
+// queue answers the console's lists: no-store always, 403 before anything else, 400 on a bad status.
+func (h *Business) queue(w http.ResponseWriter, r *http.Request, def string) (string, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !h.admin(w, r) {
+		return "", false
+	}
+	if v, given := r.URL.Query()["status"]; given { // ?status= (empty) is an unknown status, as in Kotlin
+		return v[0], true
+	}
+	return def, true
+}
+
+func (h *Business) AdminBusinesses(w http.ResponseWriter, r *http.Request) {
+	status, good := h.queue(w, r, "pending")
+	if !good {
+		return
+	}
+	list, err := h.UC.BusinessQueue(r.Context(), status)
+	var rj *business.Rejection
+	if errors.As(err, &rj) {
+		httpx.Error(w, 400, rj.Code, rj.Message)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := make([]AdminBusinessDto, 0, len(list))
+	for _, b := range list {
+		d := AdminBusinessDto{ID: b.ID, Status: b.Status, RejectReason: b.RejectReason, BIN: b.BIN, LegalName: b.LegalName,
+			BrandName: b.BrandName, Category: b.Category, Phone: b.Phone, Social: b.Social, Documents: []BusinessDocDto{}}
+		for _, doc := range b.Documents {
+			d.Documents = append(d.Documents, BusinessDocDto{doc.Kind, doc.FileURL})
+		}
+		out = append(out, d)
+	}
+	httpx.JSON(w, 200, out)
+}
+
+func (h *Business) AdminQuests(w http.ResponseWriter, r *http.Request) {
+	status, good := h.queue(w, r, "moderation")
+	if !good {
+		return
+	}
+	list, err := h.UC.QuestQueue(r.Context(), status)
+	var rj *business.Rejection
+	if errors.As(err, &rj) {
+		httpx.Error(w, 400, rj.Code, rj.Message)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := make([]QuestDto, 0, len(list))
+	for _, q := range list {
+		out = append(out, toQuestDto(q))
+	}
+	httpx.JSON(w, 200, out)
 }

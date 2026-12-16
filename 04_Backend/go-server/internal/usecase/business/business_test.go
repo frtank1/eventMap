@@ -271,3 +271,23 @@ func TestQuestCheckinChainProofsXPAndPrize(t *testing.T) {
 		t.Fatalf("nearby: %d in box, %d elsewhere", len(near), len(far))
 	}
 }
+
+func TestModerationQueues(t *testing.T) {
+	uc, _, _ := setup()
+	a, _ := uc.Apply(ctx, application("u1"))
+	approved(t, uc, "u2")
+	if list, err := uc.BusinessQueue(ctx, "pending"); err != nil || len(list) != 1 || list[0].ID != a.ID {
+		t.Fatalf("%+v %v", list, err)
+	}
+	for _, bad := range []string{"", "nope", "PENDING"} {
+		if _, err := uc.BusinessQueue(ctx, bad); code(t, err) != "INVALID_STATUS" {
+			t.Fatal(bad)
+		}
+	}
+	if list, err := uc.QuestQueue(ctx, "moderation"); err != nil || len(list) != 0 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if _, err := uc.QuestQueue(ctx, "ended"); code(t, err) != "INVALID_STATUS" {
+		t.Fatal("ended is not a moderation status")
+	}
+}

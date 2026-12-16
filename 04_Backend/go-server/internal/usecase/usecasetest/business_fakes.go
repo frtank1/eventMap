@@ -2,6 +2,7 @@ package usecasetest
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -262,4 +263,30 @@ func (v xpView) Add(_ context.Context, userID, source string, _ *string, amount 
 		Amount       int
 	}{userID, source, amount})
 	return nil
+}
+
+func (v bizAccView) ListByStatus(_ context.Context, status string) ([]entity.Business, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := []entity.Business{}
+	for _, b := range v.ByUserID {
+		if b.Status == status {
+			out = append(out, *b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (v questView) ListByStatus(_ context.Context, status string) ([]entity.Quest, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := []entity.Quest{}
+	for _, q := range v.Quests {
+		if q.Status == status {
+			out = append(out, *q)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }

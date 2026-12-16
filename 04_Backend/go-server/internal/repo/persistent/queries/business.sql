@@ -94,3 +94,13 @@ UPDATE quests SET status = $2 WHERE id = $1;
 
 -- name: AddXP :exec
 INSERT INTO xp_events (id, user_id, source, source_id, amount) VALUES ($1, $2, $3, $4, $5);
+
+-- Moderation lists of the admin console. Kotlin had no ORDER BY (heap order); oldest first here.
+-- name: BusinessesByStatus :many
+SELECT * FROM business_accounts WHERE status = $1 ORDER BY created_at, id LIMIT 200;
+
+-- name: BusinessDocs :many
+SELECT * FROM business_documents WHERE business_id = $1 ORDER BY id;
+
+-- name: QuestIDsByStatus :many
+SELECT id FROM quests WHERE status = $1 ORDER BY created_at, id LIMIT 200;

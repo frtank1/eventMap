@@ -131,6 +131,8 @@ type (
 		Animations(ctx context.Context, category string) ([]entity.PinAnimation, error)
 		Animation(ctx context.Context, id string) (*entity.PinAnimation, error)
 		AddAnimation(ctx context.Context, category, name, lottieKey string) (entity.PinAnimation, error)
+		// ListByStatus: the admin console's queue, with documents, at most 200.
+		ListByStatus(ctx context.Context, status string) ([]entity.Business, error)
 	}
 
 	QuestRepo interface {
@@ -141,6 +143,8 @@ type (
 		// Checkin records the point; checked=false when it was already recorded (a double tap).
 		Checkin(ctx context.Context, runID, pointID, proof string, mediaURL *string) (run entity.QuestRun, checked bool, err error)
 		Review(ctx context.Context, id string, approved bool) (*entity.Quest, error)
+		// ListByStatus: the admin console's queue as a guest sees it, at most 200.
+		ListByStatus(ctx context.Context, status string) ([]entity.Quest, error)
 	}
 
 	XPRepo interface {

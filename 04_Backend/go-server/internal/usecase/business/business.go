@@ -130,6 +130,22 @@ func (u *UseCase) Review(ctx context.Context, id string, approved bool, reason *
 	return u.Business.Review(ctx, id, approved, reason)
 }
 
+// BusinessQueue and QuestQueue are the admin console's moderation lists. An unknown status is a
+// rejection with code INVALID_STATUS (a 400, as in Kotlin).
+func (u *UseCase) BusinessQueue(ctx context.Context, status string) ([]entity.Business, error) {
+	if status != "pending" && status != "approved" && status != "rejected" {
+		return nil, reject("INVALID_STATUS", "Неизвестный статус организации")
+	}
+	return u.Business.ListByStatus(ctx, status)
+}
+
+func (u *UseCase) QuestQueue(ctx context.Context, status string) ([]entity.Quest, error) {
+	if status != "moderation" && status != "active" && status != "rejected" {
+		return nil, reject("INVALID_STATUS", "Неизвестный статус квеста")
+	}
+	return u.Quests.ListByStatus(ctx, status)
+}
+
 func (u *UseCase) AddAnimation(ctx context.Context, category, name, lottieKey string) (entity.PinAnimation, error) {
 	return u.Business.AddAnimation(ctx, category, name, lottieKey)
 }

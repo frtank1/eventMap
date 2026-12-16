@@ -140,6 +140,9 @@ func Run(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	if cfg.DemoSeedEnabled { // dev only (config refuses it elsewhere); a filled database is left alone
+		go seedDemo(ctx, pool, log)
+	}
 	// The pulse job: glow per live event, crowds without an event, 15-minute TTL of pings.
 	go deps.Pulse.UC.Run(ctx, log)
 	srv := httpserver.New(cfg.Host, cfg.Port, httpctl.NewRouter(*deps))
@@ -158,4 +161,17 @@ func AdoptFlyway(cfg *config.Config) error {
 	}
 	defer pool.Close()
 	return postgres.AdoptFlyway(ctx, pool, migrations.FS)
+}
+
+func seedDemo(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
+	hash, err := passwords.New().Hash("demo1234")
+	if err == nil {
+		var seeded bool
+		if seeded, err = persistent.SeedDemo(ctx, pool, hash, time.Now()); seeded {
+			log.Info("demo seed: events for 30 days, 4 users, 5 organizers, 3 quests, ratings and comments")
+		}
+	}
+	if err != nil {
+		log.Error("demo seed failed", "err", err)
+	}
 }
