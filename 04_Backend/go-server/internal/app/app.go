@@ -28,6 +28,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/friends"
 	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
+	"github.com/frtank1/eventmap/backend/internal/usecase/pulse"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/venue"
 	"github.com/frtank1/eventmap/backend/migrations"
@@ -78,7 +79,8 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 			XP: acc.XP(), Notifications: acc.Notifications(), Secret: cfg.AdminKey}},
 		Friends: &v1.Friends{Now: now, UC: &friends.UseCase{Friends: acc.Friends(), Invitations: acc.Invitations(),
 			Events: eventRepo, Users: acc, Attendance: acc.Attendance(), Notifications: acc.Notifications()}},
-		Game: &v1.Game{UC: &game.UseCase{Game: acc.Game(), Capsules: acc.Capsules(), Friends: acc.Friends(), Users: acc, Now: now}},
+		Pulse: &v1.Pulse{UC: &pulse.UseCase{Repo: eventRepo.Pulse(), Secret: cfg.AdminKey, Now: now}},
+		Game:  &v1.Game{UC: &game.UseCase{Game: acc.Game(), Capsules: acc.Capsules(), Friends: acc.Friends(), Users: acc, Now: now}},
 	}, nil
 }
 
@@ -116,6 +118,8 @@ func Run(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	// The pulse job: glow per live event, crowds without an event, 15-minute TTL of pings.
+	go deps.Pulse.UC.Run(ctx, log)
 	srv := httpserver.New(cfg.Host, cfg.Port, httpctl.NewRouter(*deps))
 	log.Info("listening", "host", cfg.Host, "port", cfg.Port, "env", cfg.AppEnv, "version", Version)
 	err = srv.Run(ctx)

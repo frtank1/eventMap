@@ -193,3 +193,25 @@ type (
 		MarkOpened(ctx context.Context, id, by string) error
 	}
 )
+
+// PulseSnapshot is what one aggregation pass reads; PulsePlan is what it writes.
+type PulseSnapshot struct {
+	Pings     []entity.Ping
+	Events    []entity.PulseEvent
+	Anomalies []entity.Anomaly // open ones
+}
+
+type PulsePlan struct {
+	Aggregates []entity.PulseEntry
+	Open       []entity.Anomaly
+	Close      []string
+}
+
+type PulseRepo interface {
+	AddPing(ctx context.Context, userHash string, lat, lng float64, atMs int64) error
+	Aggregates(ctx context.Context) ([]entity.PulseEntry, error)
+	OpenAnomalies(ctx context.Context) ([]entity.Anomaly, error)
+	// Aggregate drops pings older than dropBeforeMs, reads pings since sinceMs, and writes the plan,
+	// all in one transaction. It returns false without doing anything when another pass holds the lock.
+	Aggregate(ctx context.Context, dropBeforeMs, sinceMs int64, plan func(PulseSnapshot) PulsePlan, atMs int64) (bool, error)
+}

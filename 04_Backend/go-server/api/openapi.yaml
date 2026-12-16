@@ -31,6 +31,7 @@ tags:
   - name: friends
   - name: invitations
   - name: game
+  - name: pulse
 components:
   securitySchemes:
     bearer:
@@ -1586,3 +1587,31 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "NOT_FOUND" }
         "422": { description: "FORBIDDEN, TOO_EARLY, GEO_REQUIRED, TOO_FAR (within 100 m)" }
+  /map/pulse:
+    get:
+      tags: [pulse]
+      description: "Public live map: the glow of each aggregated event and open crowds with no event (k >= 30). Only aggregates, never people."
+      parameters: [ { name: bbox, in: query, schema: { type: string }, description: "swLat,swLng,neLat,neLng filters anomalies; without four numbers, everywhere" } ]
+      responses:
+        "200":
+          description: "Aggregates"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, anomalies]
+                properties:
+                  events: { type: array, items: { type: object, required: [eventId, glow, crowd10m, viewers], properties: { eventId: { type: string }, glow: { type: number, format: float, minimum: 0, maximum: 1 }, crowd10m: { type: integer }, viewers: { type: integer } } } }
+                  anomalies: { type: array, items: { type: object, required: [id, lat, lng, userCount, startedAtMs], properties: { id: { type: string }, lat: { type: number }, lng: { type: number }, userCount: { type: integer }, startedAtMs: { type: integer, format: int64 } } } }
+  /map/ping:
+    post:
+      tags: [pulse]
+      security: [ { bearer: [] } ]
+      description: "Opt-in location ping (only while the analytics toggle is on). Stored under a daily-rotating hash for 15 minutes."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [lat, lng], properties: { lat: { type: number }, lng: { type: number } } } } }
+      responses:
+        "202": { description: "Accepted, empty body" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }

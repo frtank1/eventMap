@@ -65,3 +65,38 @@ func LevelFor(xp int64) (int, string, int64) {
 	}
 	return idx + 1, levels[idx].Title, next
 }
+
+// PulseEntry is the live glow of one event on the map (an aggregate, never a person).
+type PulseEntry struct {
+	EventID  string
+	Glow     float32
+	Crowd10m int
+	Viewers  int
+}
+
+// Anomaly is a crowd with no event behind it, published only above k-anonymity.
+type Anomaly struct {
+	ID          string
+	Lat, Lng    float64
+	UserCount   int
+	StartedAtMs int64
+}
+
+// Ping is one opt-in location sample under a daily-rotating hash.
+type Ping struct {
+	UserHash string
+	Lat, Lng float64
+}
+
+// PulseEvent is a live or upcoming event as the aggregation sees it.
+type PulseEvent struct {
+	ID          string
+	Lat, Lng    float64
+	Going       int
+	LiveViewers int
+}
+
+// Contains reports whether the point is inside the box, edges included.
+func (b Bbox) Contains(lat, lng float64) bool {
+	return lat >= b.SwLat && lat <= b.NeLat && lng >= b.SwLng && lng <= b.NeLng
+}

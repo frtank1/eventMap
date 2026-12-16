@@ -674,6 +674,24 @@ compare("capsule create (Kotlin schema mismatch)", "POST", "/capsules", json.dum
 compare("capsules nearby (Kotlin schema mismatch)", "GET", "/capsules/nearby?bbox=51,71,52,72", None, fak)
 compare("capsule open unknown (Kotlin schema mismatch)", "POST", "/capsules/nope/open", "{}", fak)
 
+# ---------- map pulse (phase 2c) ----------
+# Both servers share the parity database and both run the 30-second job, so /map/pulse reads the
+# same tables; the rules of the job are covered by the Go unit and PostgreSQL tests.
+compare("pulse", "GET", "/map/pulse", None)
+compare("pulse in a box", "GET", "/map/pulse?bbox=51,71,52,72", None)
+compare("pulse with a broken box", "GET", "/map/pulse?bbox=a,b", None)
+compare("ping without token", "POST", "/map/ping", json.dumps({"lat": 51.1, "lng": 71.4}))
+compare("ERR ping without lng", "POST", "/map/ping", json.dumps({"lat": 51.1}), me)
+spot = 60 + (int(run) % 10000) / 1e6  # a coordinate only this run uses
+compare("ping", "POST", "/map/ping", json.dumps({"lat": spot, "lng": 71.4}), me)
+if os.environ.get("PARITY_PSQL"):
+    import subprocess
+    # The same user pinged both servers: the daily hash must be the same, so the two rows are one person.
+    out = subprocess.run(["psql", os.environ["PARITY_PSQL"], "-Atc",
+                          f"SELECT count(*), count(DISTINCT user_hash), min(length(user_hash)) FROM location_pings WHERE lat = {spot}"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    results.append(("same daily ping hash (2 rows, 1 person, 48 hex)", [] if out == "2|1|48" else [f"got {out}"]))
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
@@ -689,7 +707,7 @@ EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/m
             "friend request unknown user", "ERR friend request missing user", "ERR share location without lng",
             "ERR invitation missing event", "invitation unknown guest", "ERR capsule missing lat",
             "capsule create (Kotlin schema mismatch)", "capsules nearby (Kotlin schema mismatch)",
-            "capsule open unknown (Kotlin schema mismatch)"}
+            "capsule open unknown (Kotlin schema mismatch)", "ERR ping without lng"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)
