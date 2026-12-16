@@ -26,6 +26,8 @@ tags:
   - name: ratings
   - name: social
   - name: tickets
+  - name: business
+  - name: quests
 components:
   securitySchemes:
     bearer:
@@ -161,6 +163,55 @@ components:
     TicketStatus:
       type: object
       properties: { status: { type: string, enum: [none, paid], default: none }, paymentUrl: { type: string } }
+    Business:
+      type: object
+      required: [id, status, bin, legalName, brandName, category, pinColor]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        rejectReason: { type: string }
+        bin: { type: string, pattern: "^[0-9]{12}$" }
+        legalName: { type: string }
+        brandName: { type: string }
+        category: { type: string }
+        phone: { type: string }
+        social: { type: string }
+        logoUrl: { type: string }
+        pinColor: { type: string, example: "#FF5C8A" }
+        animationId: { type: string }
+    PinAnimation:
+      type: object
+      required: [id, category, name, lottieKey]
+      properties: { id: { type: string }, category: { type: string }, name: { type: string }, lottieKey: { type: string } }
+    QuestPoint:
+      type: object
+      required: [lat, lng, condition]
+      properties:
+        id: { type: string, description: "Absent in a request" }
+        ord: { type: integer, description: "1-based; absent in a request" }
+        lat: { type: number }
+        lng: { type: number }
+        placeName: { type: string }
+        condition: { type: string, enum: [geo, photo, purchase] }
+        checkedByMe: { type: boolean, default: false }
+    Quest:
+      type: object
+      required: [id, businessBrand, title, orderedChain, prizeTitle, status, points, finishersCount]
+      properties:
+        id: { type: string }
+        businessBrand: { type: string }
+        title: { type: string }
+        emoji: { type: string }
+        orderedChain: { type: boolean }
+        startsAt: { type: string }
+        endsAt: { type: string }
+        prizeTitle: { type: string }
+        status: { type: string, enum: [moderation, active, ended, rejected] }
+        points: { type: array, items: { $ref: "#/components/schemas/QuestPoint" } }
+        finishersCount: { type: integer, format: int64 }
+        myProgress: { type: integer, default: 0 }
+        myFinished: { type: boolean, default: false }
+        myPrizeQr: { type: string }
     Status:
       type: object
       properties: { status: { type: string, example: pending } }
@@ -1083,3 +1134,168 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { description: "FORBIDDEN: not the organizer" }
         "404": { description: "TICKET_INVALID: unknown, used or wrong QR" }
+  /business/apply:
+    post:
+      tags: [business]
+      security: [ { bearer: [] } ]
+      description: "One account per user, BIN/IIN of 12 digits. A rejected application may be re-filed (back to pending)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bin, legalName, brandName, category]
+              properties:
+                bin: { type: string }
+                legalName: { type: string }
+                brandName: { type: string }
+                category: { type: string }
+                phone: { type: string }
+                social: { type: string }
+                documents: { type: array, items: { type: object, required: [kind, fileUrl], properties: { kind: { type: string }, fileUrl: { type: string } } } }
+      responses:
+        "201": { description: "Pending", content: { application/json: { schema: { $ref: "#/components/schemas/Business" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: "BAD_BIN, BAD_REQUEST, ALREADY_APPROVED, ALREADY_EXISTS", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /business/me:
+    get:
+      tags: [business]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Mine", content: { application/json: { schema: { $ref: "#/components/schemas/Business" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NO_BUSINESS" }
+  /business/animations:
+    get:
+      tags: [business]
+      security: [ { bearer: [] } ]
+      description: "Only the set of the caller's category."
+      responses:
+        "200":
+          description: "The set"
+          content:
+            application/json:
+              schema: { type: object, required: [category, animations], properties: { category: { type: string }, animations: { type: array, items: { $ref: "#/components/schemas/PinAnimation" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NO_BUSINESS" }
+  /business/pin:
+    patch:
+      tags: [business]
+      security: [ { bearer: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { logoUrl: { type: string }, pinColor: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }, animationId: { type: string } } } } } }
+      responses:
+        "200": { description: "Updated", content: { application/json: { schema: { $ref: "#/components/schemas/Business" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NO_BUSINESS" }
+        "422": { description: "BAD_COLOR, ANIMATION_NOT_FOUND, WRONG_CATEGORY", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/business/{id}/review:
+    post:
+      tags: [admin, business]
+      security: [ { adminKey: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approved, rejected] }, reason: { type: string, maxLength: 1000, description: "Required for rejected" } } } } } }
+      responses:
+        "200": { description: "Reviewed", content: { application/json: { schema: { $ref: "#/components/schemas/Business" } } } }
+        "400": { description: "BAD_REQUEST or INVALID_REASON" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "NOT_FOUND" }
+  /admin/animation-sets:
+    post:
+      tags: [admin, business]
+      security: [ { adminKey: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [category, name, lottieKey], properties: { category: { type: string }, name: { type: string }, lottieKey: { type: string } } } } } }
+      responses:
+        "201": { description: "Added", content: { application/json: { schema: { $ref: "#/components/schemas/PinAnimation" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /quests:
+    post:
+      tags: [quests]
+      security: [ { bearer: [] } ]
+      description: "An approved business only; 1 to 10 points; goes to moderation."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, prizeTitle, points]
+              properties:
+                title: { type: string }
+                emoji: { type: string }
+                orderedChain: { type: boolean, default: false }
+                startsAt: { type: string }
+                endsAt: { type: string }
+                prizeTitle: { type: string }
+                prizeCount: { type: integer }
+                participantLimit: { type: integer }
+                points: { type: array, items: { $ref: "#/components/schemas/QuestPoint" } }
+      responses:
+        "201": { description: "In moderation", content: { application/json: { schema: { $ref: "#/components/schemas/Quest" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: "NO_BUSINESS, NOT_APPROVED, BAD_REQUEST, BAD_POINTS, BAD_CONDITION", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /quests/nearby:
+    get:
+      tags: [quests]
+      security: [ {}, { bearer: [] } ]
+      description: "Active quests with a point in the box; without four numbers, every active quest."
+      parameters: [ { name: bbox, in: query, schema: { type: string, example: "51.0,71.2,51.3,71.6" }, description: "swLat,swLng,neLat,neLng" } ]
+      responses:
+        "200": { description: "Quests", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Quest" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /quests/{id}:
+    get:
+      tags: [quests]
+      security: [ {}, { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "The quest with my progress", content: { application/json: { schema: { $ref: "#/components/schemas/Quest" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "QUEST_NOT_FOUND" }
+  /quests/{id}/points/{pid}/checkin:
+    post:
+      tags: [quests]
+      security: [ { bearer: [] } ]
+      description: "geo: within 300 m; photo: mediaUrl and within 300 m; purchase: the receipt code. +15 XP a point, +100 at the finish."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: pid, in: path, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { lat: { type: number }, lng: { type: number }, mediaUrl: { type: string }, qrPayload: { type: string } } } } } }
+      responses:
+        "200":
+          description: "Checked"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checkedPoints, totalPoints, finished, xpGained]
+                properties: { checkedPoints: { type: integer }, totalPoints: { type: integer }, finished: { type: boolean }, prizeQr: { type: string }, xpGained: { type: integer } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND: quest or point" }
+        "422": { description: "NOT_ACTIVE, FINISHED, ALREADY_CHECKED, CHAIN_LOCKED, GEO_REQUIRED, TOO_FAR, PHOTO_REQUIRED, QR_REQUIRED, QR_INVALID", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /quests/{id}/points/{pid}/receipt-code:
+    get:
+      tags: [quests]
+      security: [ { bearer: [] } ]
+      description: "The code for the till: HMAC-SHA256 of the point id, 16 hex characters. The quest owner only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: pid, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "Code", content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "FORBIDDEN: not the owner" }
+        "404": { description: "NOT_FOUND" }
+  /admin/quests/{id}/review:
+    post:
+      tags: [admin, quests]
+      security: [ { adminKey: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approved, rejected] } } } } } }
+      responses:
+        "200": { description: "approved → active", content: { application/json: { schema: { $ref: "#/components/schemas/Quest" } } } }
+        "400": { description: "decision: approved | rejected" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "NOT_FOUND" }

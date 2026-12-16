@@ -10,6 +10,8 @@ the script writes test events, suggestions, reports and a venue plan.
 Compared: status, Content-Type and the headers clients rely on, and the body byte for byte
 (after replacing generated ids and timestamps where the two servers create different rows).
 """
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -47,7 +49,8 @@ _seq = [0]
 def client():
     """A fresh client address per guest request, so the hourly limits do not mix up the checks."""
     _seq[0] += 1
-    return {"X-Forwarded-For": f"10.0.0.1, 203.0.{_seq[0] // 250}.{_seq[0] % 250 + 1}"}
+    n = _seq[0] + int(time.time()) % 40000  # another range each run: the hourly limits outlive a run
+    return {"X-Forwarded-For": f"10.0.0.1, 203.{n // 62500}.{n // 250 % 250}.{n % 250 + 1}"}
 
 
 def mask(v, keys):
@@ -67,9 +70,10 @@ def ties(v):
 
 
 def compare(name, method, path, body=None, headers=None, generated=False, kt_path=None, kt_body=None, also=(),
-            guest=False, unordered=False):
-    """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked."""
-    ha = {**(headers or {}), **(client() if guest else {})}
+            guest=False, unordered=False, kt_headers=None):
+    """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked.
+    kt_headers: the Kotlin request is sent as another user (one business account per user)."""
+    ha = {**(kt_headers if kt_headers is not None else headers or {}), **(client() if guest else {})}
     hb = {**(headers or {}), **(client() if guest else {})}
     a = call(KT, method, kt_path or path, kt_body if kt_body is not None else body, ha)
     b = call(GO, method, path, body, hb)
@@ -412,6 +416,118 @@ compare("paid event after purchase", "GET", f"/events/{gp}", None, kt_path=f"/ev
         also=("title", "organizerId"))
 compare("notifications after purchase", "GET", "/notifications", None, me, generated=True)
 
+# ---------- business accounts, pin animations, promo quests (phase 2b) ----------
+# One business account per user: the Kotlin twin belongs to bk, the Go twin to bg.
+def session(tag):
+    st, _, body = call(KT, "POST", "/auth/register",
+                       json.dumps({"email": f"{tag}{run}@example.test", "password": "secret-1", "name": tag}))
+    assert st in (200, 201), (st, body)
+    return {"Authorization": "Bearer " + json.loads(body)["accessToken"]}
+
+
+bk, bg = session("bizkt"), session("bizgo")
+cat = f"cafe{run}"
+apply = {"bin": " 123456789012 ", "legalName": " ТОО Кофе ", "brandName": f" Кофейня {run} ", "category": cat,
+         "phone": "+7 700 000 00 00", "documents": [{"kind": "registration", "fileUrl": "https://example.test/r.pdf"}]}
+compare("business me, none", "GET", "/business/me", None, bg, kt_headers=bk)
+compare("business animations, none", "GET", "/business/animations", None, bg, kt_headers=bk)
+compare("business pin, none", "PATCH", "/business/pin", json.dumps({"pinColor": "#000000"}), bg, kt_headers=bk)
+compare("business apply bad bin", "POST", "/business/apply", json.dumps({**apply, "bin": "12345"}), bg, kt_headers=bk)
+compare("business apply blank brand", "POST", "/business/apply", json.dumps({**apply, "brandName": " "}), bg, kt_headers=bk)
+compare("business apply blank category", "POST", "/business/apply", json.dumps({**apply, "category": ""}), bg, kt_headers=bk)
+compare("ERR business apply missing fields", "POST", "/business/apply", json.dumps({"bin": "123456789012"}), bg, kt_headers=bk)
+compare("business apply without token", "POST", "/business/apply", json.dumps(apply))
+a, b = compare("business apply", "POST", "/business/apply", json.dumps(apply), bg, kt_headers=bk, generated=True)
+kb, gb = json.loads(a[2])["id"], json.loads(b[2])["id"]
+compare("business apply while pending", "POST", "/business/apply", json.dumps(apply), bg, kt_headers=bk)
+compare("business me", "GET", "/business/me", None, bg, kt_headers=bk, generated=True)
+compare("business review without key", "POST", f"/admin/business/{kb}/review", json.dumps({"decision": "approved"}))
+compare("business review bad decision", "POST", f"/admin/business/{kb}/review", json.dumps({"decision": "maybe"}), admin)
+compare("business review blank reason", "POST", f"/admin/business/{kb}/review",
+        json.dumps({"decision": "rejected", "reason": "  "}), admin)
+compare("business review long reason", "POST", f"/admin/business/{kb}/review",
+        json.dumps({"decision": "rejected", "reason": "я" * 1001}), admin)
+compare("business review unknown", "POST", "/admin/business/nope/review", json.dumps({"decision": "approved"}), admin)
+compare("business reject", "POST", f"/admin/business/{gb}/review",
+        json.dumps({"decision": "rejected", "reason": " Нет лицензии "}), admin, kt_path=f"/admin/business/{kb}/review",
+        generated=True)
+compare("business re-apply after rejection", "POST", "/business/apply", json.dumps({**apply, "category": cat}), bg,
+        kt_headers=bk, generated=True)
+compare("business approve", "POST", f"/admin/business/{gb}/review", json.dumps({"decision": "approved", "reason": "ok"}),
+        admin, kt_path=f"/admin/business/{kb}/review", generated=True)
+compare("business apply when approved", "POST", "/business/apply", json.dumps(apply), bg, kt_headers=bk)
+compare("animation add without key", "POST", "/admin/animation-sets",
+        json.dumps({"category": cat, "name": "x", "lottieKey": "x"}))
+compare("animation add", "POST", "/admin/animation-sets",
+        json.dumps({"category": f"club{run}", "name": "Диско", "lottieKey": "lottie/disco"}), admin, generated=True)
+anim = json.loads(call(KT, "POST", "/admin/animation-sets",
+                       json.dumps({"category": cat, "name": "Пар", "lottieKey": "lottie/steam"}), admin)[2])["id"]
+other = json.loads(call(KT, "POST", "/admin/animation-sets",
+                        json.dumps({"category": f"club{run}", "name": "Огни", "lottieKey": "lottie/lights"}), admin)[2])["id"]
+compare("business animations", "GET", "/business/animations", None, bg, kt_headers=bk)
+compare("pin bad colour", "PATCH", "/business/pin", json.dumps({"pinColor": "red"}), bg, kt_headers=bk)
+compare("pin unknown animation", "PATCH", "/business/pin", json.dumps({"animationId": "nope"}), bg, kt_headers=bk)
+compare("pin other category", "PATCH", "/business/pin", json.dumps({"animationId": other}), bg, kt_headers=bk)
+compare("pin", "PATCH", "/business/pin", json.dumps({"pinColor": "#12aB3c", "animationId": anim}), bg, kt_headers=bk,
+        generated=True)
+compare("pin logo keeps the rest", "PATCH", "/business/pin", json.dumps({"logoUrl": "https://example.test/l.png"}), bg,
+        kt_headers=bk, generated=True)
+
+lat, lng = 51.1605 + (int(run) % 1000) / 1e6, 71.4704
+quest = {"title": f" Кофейный путь {run} ", "emoji": "☕", "orderedChain": True, "prizeTitle": " Капучино ",
+         "prizeCount": 50, "points": [{"lat": lat, "lng": lng, "placeName": "Вход", "condition": "geo"},
+                                      {"lat": lat + 0.001, "lng": lng, "condition": "purchase"}]}
+compare("quest by a visitor", "POST", "/quests", json.dumps(quest), me)
+compare("quest no points", "POST", "/quests", json.dumps({**quest, "points": []}), bg, kt_headers=bk)
+compare("quest bad condition", "POST", "/quests",
+        json.dumps({**quest, "points": [{"lat": lat, "lng": lng, "condition": "dance"}]}), bg, kt_headers=bk)
+compare("quest blank title", "POST", "/quests", json.dumps({**quest, "title": " "}), bg, kt_headers=bk)
+compare("ERR quest missing points", "POST", "/quests", json.dumps({"title": "x", "prizeTitle": "y"}), bg, kt_headers=bk)
+a, b = compare("quest create", "POST", "/quests", json.dumps(quest), bg, kt_headers=bk, generated=True,
+               also=("businessBrand",))
+kq_, gq_ = json.loads(a[2]), json.loads(b[2])
+kqid, gqid = kq_["id"], gq_["id"]
+(kp1, kp2), (gp1, gp2) = [p["id"] for p in kq_["points"]], [p["id"] for p in gq_["points"]]
+compare("quest unknown", "GET", "/quests/nope", None)
+compare("quest (guest)", "GET", f"/quests/{gqid}", None, kt_path=f"/quests/{kqid}", generated=True, also=("businessBrand",))
+compare("quest checkin before review", "POST", f"/quests/{gqid}/points/{gp1}/checkin", json.dumps({"lat": lat, "lng": lng}),
+        me, kt_path=f"/quests/{kqid}/points/{kp1}/checkin")
+compare("quest review without key", "POST", f"/admin/quests/{kqid}/review", json.dumps({"decision": "approved"}))
+compare("quest review bad decision", "POST", f"/admin/quests/{kqid}/review", json.dumps({"decision": "maybe"}), admin)
+compare("quest review unknown", "POST", "/admin/quests/nope/review", json.dumps({"decision": "approved"}), admin)
+compare("quest approve", "POST", f"/admin/quests/{gqid}/review", json.dumps({"decision": "approved"}), admin,
+        kt_path=f"/admin/quests/{kqid}/review", generated=True, also=("businessBrand",))
+box = f"{lat - 0.0005},{lng - 0.0005},{lat + 0.0005},{lng + 0.0005}"
+compare("quests nearby", "GET", f"/quests/nearby?bbox={box}", None)
+compare("quests nearby, bad bbox", "GET", "/quests/nearby?bbox=1,2,x", None)
+compare("receipt code by a stranger", "GET", f"/quests/{kqid}/points/{kp2}/receipt-code", None, me)
+compare("receipt code unknown point", "GET", f"/quests/{gqid}/points/nope/receipt-code", None, bg,
+        kt_path=f"/quests/{kqid}/points/nope/receipt-code", kt_headers=bk)
+a, b = compare("receipt code", "GET", f"/quests/{gqid}/points/{gp2}/receipt-code", None, bg,
+               kt_path=f"/quests/{kqid}/points/{kp2}/receipt-code", kt_headers=bk, generated=True, also=("code",))
+kcode, gcode = json.loads(a[2])["code"], json.loads(b[2])["code"]
+want = [hmac.new(KEY.encode(), p.encode(), hashlib.sha256).hexdigest()[:16] for p in (kp2, gp2)]
+results.append(("receipt code = HMAC-SHA256(point, ADMIN_KEY)[:16] on both",
+                [] if [kcode, gcode] == want else [f"codes {kcode}/{gcode} vs {want}"]))
+ck = lambda name, pk, pg, body: compare(name, "POST", f"/quests/{gqid}/points/{pg}/checkin", json.dumps(body), me,
+                                        kt_path=f"/quests/{kqid}/points/{pk}/checkin")
+ck("quest checkin chain locked", kp2, gp2, {"qrPayload": "x"})
+ck("quest checkin no geo", kp1, gp1, {})
+ck("quest checkin too far", kp1, gp1, {"lat": lat + 0.01, "lng": lng})
+ck("quest checkin unknown point", "nope", "nope", {})
+ck("quest checkin geo", kp1, gp1, {"lat": lat + 0.0001, "lng": lng})
+ck("quest checkin twice", kp1, gp1, {"lat": lat, "lng": lng})
+ck("quest checkin no qr", kp2, gp2, {})
+ck("quest checkin wrong qr", kp2, gp2, {"qrPayload": "0000000000000000"})
+compare("quest checkin finish", "POST", f"/quests/{gqid}/points/{gp2}/checkin", json.dumps({"qrPayload": gcode}), me,
+        kt_path=f"/quests/{kqid}/points/{kp2}/checkin", kt_body=json.dumps({"qrPayload": kcode}), generated=True,
+        also=("prizeQr",))
+ck("quest checkin after the finish", kp1, gp1, {"lat": lat, "lng": lng})
+compare("quest (player)", "GET", f"/quests/{gqid}", None, me, kt_path=f"/quests/{kqid}", generated=True,
+        also=("businessBrand", "myPrizeQr"))
+compare("quests nearby (player)", "GET", f"/quests/nearby?bbox={box}", None, me)
+compare("notifications after quests", "GET", "/notifications", None, me, generated=True)
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
@@ -419,7 +535,8 @@ compare("notifications after purchase", "GET", "/notifications", None, me, gener
 # 500; Go answers the unchanged profile.
 # A comment or a bell on an event that does not exist breaks a foreign key: Kotlin 500, Go 404.
 EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty",
-            "comment on unknown event", "bell on unknown event"}
+            "comment on unknown event", "bell on unknown event",
+            "ERR business apply missing fields", "ERR quest missing points"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)

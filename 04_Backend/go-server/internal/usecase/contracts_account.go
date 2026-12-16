@@ -118,3 +118,32 @@ type (
 // ErrNotFound: a referenced row (event, parent comment) does not exist. Kotlin crashed with a
 // foreign-key 500 there; Go answers 404/400.
 var ErrNotFound = errors.New("not found")
+
+// Ports of business accounts, quests and XP.
+type (
+	BusinessRepo interface {
+		ByUser(ctx context.Context, userID string) (*entity.Business, error)
+		// Apply inserts, or re-applies after a rejection (status back to pending, documents replaced).
+		Apply(ctx context.Context, b entity.Business) (entity.Business, error)
+		// Review: nil = no such application.
+		Review(ctx context.Context, id string, approved bool, reason *string) (*entity.Business, error)
+		UpdatePin(ctx context.Context, userID string, logoURL, pinColor, animationID *string) (*entity.Business, error)
+		Animations(ctx context.Context, category string) ([]entity.PinAnimation, error)
+		Animation(ctx context.Context, id string) (*entity.PinAnimation, error)
+		AddAnimation(ctx context.Context, category, name, lottieKey string) (entity.PinAnimation, error)
+	}
+
+	QuestRepo interface {
+		Create(ctx context.Context, q entity.Quest) (entity.Quest, error)
+		Nearby(ctx context.Context, bbox *entity.Bbox, viewerID string) ([]entity.Quest, error)
+		ByID(ctx context.Context, id, viewerID string) (*entity.Quest, error)
+		Join(ctx context.Context, questID, userID string) (entity.QuestRun, error)
+		// Checkin records the point; checked=false when it was already recorded (a double tap).
+		Checkin(ctx context.Context, runID, pointID, proof string, mediaURL *string) (run entity.QuestRun, checked bool, err error)
+		Review(ctx context.Context, id string, approved bool) (*entity.Quest, error)
+	}
+
+	XPRepo interface {
+		Add(ctx context.Context, userID, source string, sourceID *string, amount int) error
+	}
+)

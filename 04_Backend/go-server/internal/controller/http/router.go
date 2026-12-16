@@ -27,6 +27,7 @@ type Deps struct {
 	MapData     *v1.MapData
 	Account     *v1.Account
 	Social      *v1.Social
+	Business    *v1.Business
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -102,6 +103,20 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Get("/tickets/my", so.MyTickets)
 		r.With(auth).Get("/tickets/{id}/qr", so.QR)
 		r.With(auth).Post("/tickets/{id}/checkin", so.Checkin)
+
+		b := d.Business
+		r.With(auth).Post("/business/apply", b.Apply)
+		r.With(auth).Get("/business/me", b.Me)
+		r.With(auth).Get("/business/animations", b.Animations)
+		r.With(auth).Patch("/business/pin", b.UpdatePin)
+		r.Post("/admin/business/{id}/review", b.Review)
+		r.Post("/admin/animation-sets", b.AddAnimation)
+		r.With(middleware.OptionalAuth(d.Verifier)).Get("/quests/nearby", b.Nearby)
+		r.With(middleware.OptionalAuth(d.Verifier)).Get("/quests/{id}", b.Quest)
+		r.With(auth).Post("/quests", b.CreateQuest)
+		r.With(auth).Post("/quests/{id}/points/{pid}/checkin", b.QuestCheckin)
+		r.With(auth).Get("/quests/{id}/points/{pid}/receipt-code", b.ReceiptCode)
+		r.Post("/admin/quests/{id}/review", b.ReviewQuest)
 
 		r.Post("/auth/register", a.Register)
 		r.Post("/auth/login", a.Login)
