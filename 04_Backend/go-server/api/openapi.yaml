@@ -24,6 +24,8 @@ tags:
   - name: feed
   - name: organizers
   - name: ratings
+  - name: social
+  - name: tickets
 components:
   securitySchemes:
     bearer:
@@ -133,6 +135,32 @@ components:
         subtitle: { type: string }
         eventId: { type: string }
         emoji: { type: string }
+    Comment:
+      type: object
+      required: [id, eventId, authorId, authorName, body, likeCount, likedByMe, createdAtMs]
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        authorId: { type: string }
+        authorName: { type: string }
+        parentId: { type: string }
+        body: { type: string }
+        likeCount: { type: integer }
+        likedByMe: { type: boolean }
+        createdAtMs: { type: integer, format: int64 }
+    Ticket:
+      type: object
+      required: [id, orderId, eventId, eventTitle, status]
+      properties:
+        id: { type: string }
+        orderId: { type: string }
+        eventId: { type: string }
+        eventTitle: { type: string }
+        ownerUserId: { type: string, description: "Absent for an anonymous «+N» guest" }
+        status: { type: string, enum: [active, used, refunded] }
+    TicketStatus:
+      type: object
+      properties: { status: { type: string, enum: [none, paid], default: none }, paymentUrl: { type: string } }
     Status:
       type: object
       properties: { status: { type: string, example: pending } }
@@ -915,3 +943,143 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "EVENT_NOT_FOUND" }
         "422": { description: "BAD_VALUE: value outside 1..5" }
+  /events/{id}/comments:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    get:
+      tags: [social]
+      description: "Open to guests; with a token `likedByMe` is filled. Newest first."
+      security: [ {}, { bearer: [] } ]
+      responses:
+        "200": { description: "Comments", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Comment" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [social]
+      security: [ { bearer: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 2000 }, parentId: { type: string } } }
+      responses:
+        "201": { description: "Added", content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+  /comments/{id}/like:
+    post:
+      tags: [social]
+      security: [ { bearer: [] } ]
+      description: "Toggles the caller's like."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "New count", content: { application/json: { schema: { type: object, required: [likeCount], properties: { likeCount: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "COMMENT_NOT_FOUND" }
+  /events/{id}/remind:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    post:
+      tags: [social]
+      security: [ { bearer: [] } ]
+      description: "Toggles the reminder bell."
+      responses:
+        "200": { description: "Bell state", content: { application/json: { schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+  /events/{id}/attend:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    post:
+      tags: [social]
+      security: [ { bearer: [] } ]
+      description: "going: before the start, free events only · here: live and within geoRadiusM (300 m by default) · cancel."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [action], properties: { action: { type: string, enum: [going, here, cancel] }, lat: { type: number }, lng: { type: number } } }
+      responses:
+        "200": { description: "The caller's mark and the going count", content: { application/json: { schema: { type: object, required: [goingCount], properties: { status: { type: string }, goingCount: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+        "422": { description: "PAID_ONLY, ALREADY_STARTED, NOT_LIVE, GEO_REQUIRED, TOO_FAR, BAD_ACTION", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /events/{id}/ticket:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    get:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "paid when the caller holds an active ticket", content: { application/json: { schema: { $ref: "#/components/schemas/TicketStatus" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events/{id}/purchase:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    post:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      description: "Mobile shortcut: one ticket, mock provider, no body."
+      responses:
+        "200": { description: "Paid", content: { application/json: { schema: { $ref: "#/components/schemas/TicketStatus" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+        "422": { description: "FREE_EVENT, ENDED", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /events/{id}/tickets/purchase:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    post:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      description: "Buyer plus up to 9 guests (`{userId}` with an account, `{}` anonymous). Provider mock is paid at once."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                guests: { type: array, maxItems: 9, items: { type: object, properties: { userId: { type: string } } } }
+                provider: { type: string, default: mock }
+      responses:
+        "201":
+          description: "Order"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orderId, status, qty, amount, currency, tickets, goingCount]
+                properties:
+                  orderId: { type: string }
+                  status: { type: string }
+                  qty: { type: integer }
+                  amount: { type: integer }
+                  currency: { type: string }
+                  tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+                  goingCount: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+        "422": { description: "FREE_EVENT, ENDED, TOO_MANY", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /tickets/my:
+    get:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "The caller's tickets", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Ticket" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /tickets/{id}/qr:
+    get:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "QR secret", content: { application/json: { schema: { type: object, required: [qrSecret], properties: { qrSecret: { type: string } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "FORBIDDEN: someone else's ticket" }
+        "404": { description: "TICKET_NOT_FOUND" }
+  /tickets/{id}/checkin:
+    post:
+      tags: [tickets]
+      security: [ { bearer: [] } ]
+      description: "The event's organizer scans; one statement marks the ticket used, so a QR lets one guest in."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [qrSecret], properties: { qrSecret: { type: string } } } } } }
+      responses:
+        "200": { description: "Used", content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "FORBIDDEN: not the organizer" }
+        "404": { description: "TICKET_INVALID: unknown, used or wrong QR" }

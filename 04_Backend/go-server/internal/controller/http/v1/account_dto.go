@@ -209,3 +209,5 @@ func orDefault(s, def string) string {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func join(parts []string, sep string) string { return strings.Join(parts, sep) }
+
+func isBlank(s string) bool { return textx.IsBlank(s) }

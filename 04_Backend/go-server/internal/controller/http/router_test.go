@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/account"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
+	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/usecasetest"
 	"github.com/frtank1/eventmap/backend/pkg/jwtauth"
 )
@@ -49,6 +51,8 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 		"assets/" + strings.Repeat("a", 64) + ".json": {Data: []byte(`{}`)},
 	}
 	accounts := usecasetest.NewAccounts()
+	accounts.EventExists = func(id string) bool { e, _ := events.ByID(context.Background(), id); return e != nil }
+	store := usecasetest.NewSocial(accounts)
 	accountUC := &account.UseCase{Users: accounts, Tokens: accounts.RefreshTokens(), JWT: jwt,
 		Passwords: usecasetest.PlainPasswords{}, Organizers: accounts.Organizers(), Subscriptions: accounts.Subscriptions(),
 		Notifications: accounts.Notifications(), Ratings: accounts.RatingsRepo(), Attendance: accounts.Attendance(),
@@ -63,6 +67,8 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 		MapData: &v1.MapData{Reports: mapreport.New(reports), World: world, Admin: fstest.MapFS{},
 			AdminKey: adminKey, ReportLimit: httpx.NewLimiter(reportsPerClient, 500)},
 		Account: &v1.Account{UC: accountUC, Now: time.Now},
+		Social: &v1.Social{UC: &social.UseCase{Events: events, Comments: store.CommentRepo(), Reminders: store.ReminderRepo(),
+			Attendance: accounts.Attendance(), Tickets: store.TicketRepo(), Notifications: accounts.Notifications()}},
 	})
 	return &server{h: h, events: events, reports: reports, jwt: jwt, accounts: accounts}
 }

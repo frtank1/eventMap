@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
 	"github.com/frtank1/eventmap/backend/internal/entity"
 )
@@ -88,3 +89,32 @@ type (
 		StatusOf(ctx context.Context, userID string) (string, error)
 	}
 )
+
+// Ports of comments, reminders and tickets.
+type (
+	CommentRepo interface {
+		ByEvent(ctx context.Context, eventID, viewerID string) ([]entity.Comment, error)
+		// Add: ErrNotFound when the event or the parent comment does not exist.
+		Add(ctx context.Context, eventID, authorID, body string, parentID *string) (entity.Comment, error)
+		// ToggleLike returns the new count; nil = no such comment.
+		ToggleLike(ctx context.Context, commentID, userID string) (*int, error)
+	}
+
+	ReminderRepo interface {
+		// Toggle: true = now on. ErrNotFound when the event does not exist.
+		Toggle(ctx context.Context, userID, eventID, source string) (bool, error)
+		IsSet(ctx context.Context, userID, eventID string) (bool, error)
+	}
+
+	TicketRepo interface {
+		CreatePaidOrder(ctx context.Context, eventID, buyerID string, guests []*string, amount int, currency, provider string) (entity.TicketOrder, error)
+		Mine(ctx context.Context, userID string) ([]entity.Ticket, error)
+		ByID(ctx context.Context, id string) (*entity.Ticket, error)
+		// Checkin marks an active ticket with this QR used; nil = no such active ticket.
+		Checkin(ctx context.Context, id, qrSecret string) (*entity.Ticket, error)
+	}
+)
+
+// ErrNotFound: a referenced row (event, parent comment) does not exist. Kotlin crashed with a
+// foreign-key 500 there; Go answers 404/400.
+var ErrNotFound = errors.New("not found")

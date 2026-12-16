@@ -62,12 +62,12 @@ formats = []
 
 
 def ties(v):
-    return isinstance(v, list) and all(isinstance(e, dict) and "startAt" in e and "id" in e for e in v) and \
-        [e["startAt"] for e in v] == sorted(e["startAt"] for e in v)
+    """An event list: the servers must agree on the startAt sequence; order within a tie is free."""
+    return isinstance(v, list) and all(isinstance(e, dict) and "startAt" in e and "id" in e for e in v)
 
 
 def compare(name, method, path, body=None, headers=None, generated=False, kt_path=None, kt_body=None, also=(),
-            guest=False):
+            guest=False, unordered=False):
     """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked."""
     ha = {**(headers or {}), **(client() if guest else {})}
     hb = {**(headers or {}), **(client() if guest else {})}
@@ -86,7 +86,10 @@ def compare(name, method, path, body=None, headers=None, generated=False, kt_pat
     if ba != bb:
         try:
             ja, jb = json.loads(ba), json.loads(bb)
-            if ties(ja) and ties(jb):
+            if unordered and ties(ja) and ties(jb):
+                # GET /events has no ORDER BY on either server: the rows come in heap order.
+                ja, jb = sorted(ja, key=lambda e: e["id"]), sorted(jb, key=lambda e: e["id"])
+            elif ties(ja) and ties(jb) and [e["startAt"] for e in ja] == [e["startAt"] for e in jb]:
                 # Events with the same startAt have no defined order on either server (ORDER BY
                 # start_at only): compare them within a tie by id. Repeated runs in one hour create ties.
                 ja, jb = sorted(ja, key=lambda e: (e["startAt"], e["id"])), sorted(jb, key=lambda e: (e["startAt"], e["id"]))
@@ -185,7 +188,7 @@ reads = [
 ]
 for name, path, h in reads:
     if path:
-        compare("GET " + name, "GET", path, None, h)
+        compare("GET " + name, "GET", path, None, h, unordered=path.startswith("/events?") or path == "/events")
 st, _, manifest = call(KT, "GET", "/world/manifest.json")
 asset = re.search(rb'assets/([a-f0-9]{64}\.json)', manifest)
 if asset:
@@ -254,7 +257,7 @@ reports = [r for r in json.loads(call(KT, "GET", "/admin/api/map-reports", None,
 compare("resolve report", "POST", f"/admin/map-reports/{reports[1]['id']}/resolve",
         json.dumps({"decision": "fixed", "reason": "ok"}), admin, generated=True, also=["lat"],
         kt_path=f"/admin/map-reports/{reports[0]['id']}/resolve")
-compare("reads after the writes", "GET", "/events", None, None)
+compare("reads after the writes", "GET", "/events", None, None, unordered=True)
 compare("my events after the writes", "GET", "/events/my", None, auth)
 compare("delete own event", "DELETE", f"/events/{go_event}", None, auth, kt_path=f"/events/{kt_event}")
 
@@ -335,12 +338,88 @@ for q in (f"/search?q=Концерт", "/search?q=К", f"/search?q=Джаз-кл
           "/search?q=Дина&type=people", "/search?q=musi&type=genres", "/search"):
     compare("search " + q.split("?")[-1], "GET", q, None)
 
+# ---------- comments, likes, bell, attendance, tickets (phase 2b) ----------
+# Twin events made by the parity user (the organizer); the account above is the visitor.
+paid_ev = {"title": f"Опера {run}", "category": "music", "startAt": soon, "endAt": soon_end,
+           "location": {"lat": 51.128, "lng": 71.43, "name": "Театр"}, "price": {"type": "paid", "amount": 2500}}
+free_ev = {**paid_ev, "title": f"Пикник {run}", "price": {"type": "free"}}
+twins = {}
+for name, ev in (("paid", paid_ev), ("free", free_ev)):
+    a = call(KT, "POST", "/events", json.dumps(ev), auth)
+    b = call(GO, "POST", "/events", json.dumps(ev), auth)
+    twins[name] = (json.loads(a[2])["id"], json.loads(b[2])["id"])
+kp, gp = twins["paid"]
+kf, gf = twins["free"]
+comment_keys = ("eventId", "parentId")
+a, b = compare("comment", "POST", f"/events/{gf}/comments", json.dumps({"body": "  Круто  "}), me,
+               kt_path=f"/events/{kf}/comments", generated=True, also=comment_keys)
+kc, gc = json.loads(a[2])["id"], json.loads(b[2])["id"]
+compare("comment reply", "POST", f"/events/{gf}/comments", json.dumps({"body": "Да", "parentId": gc}), me,
+        kt_path=f"/events/{kf}/comments", kt_body=json.dumps({"body": "Да", "parentId": kc}), generated=True,
+        also=comment_keys)
+compare("comment empty", "POST", f"/events/{kf}/comments", json.dumps({"body": "   "}), me)
+compare("comment too long", "POST", f"/events/{kf}/comments", json.dumps({"body": "я" * 2001}), me)
+compare("comment without token", "POST", f"/events/{kf}/comments", json.dumps({"body": "x"}))
+compare("comment on unknown event", "POST", "/events/nope/comments", json.dumps({"body": "x"}), me)
+compare("bell on unknown event", "POST", "/events/nope/remind", None, me)
+compare("like", "POST", f"/comments/{gc}/like", None, me, kt_path=f"/comments/{kc}/like")
+compare("like unknown", "POST", "/comments/nope/like", None, me)
+compare("comments (viewer)", "GET", f"/events/{gf}/comments", None, me, kt_path=f"/events/{kf}/comments",
+        generated=True, also=comment_keys)
+compare("comments (guest)", "GET", f"/events/{gf}/comments", None, kt_path=f"/events/{kf}/comments",
+        generated=True, also=comment_keys)
+compare("unlike", "POST", f"/comments/{gc}/like", None, me, kt_path=f"/comments/{kc}/like")
+compare("bell on", "POST", f"/events/{gf}/remind", None, me, kt_path=f"/events/{kf}/remind")
+compare("bell off", "POST", f"/events/{gf}/remind", None, me, kt_path=f"/events/{kf}/remind")
+compare("attend going", "POST", f"/events/{gf}/attend", json.dumps({"action": "going"}), me,
+        kt_path=f"/events/{kf}/attend")
+compare("event after going", "GET", f"/events/{gf}", None, kt_path=f"/events/{kf}", generated=True,
+        also=("title", "organizerId"))
+compare("attend paid", "POST", f"/events/{kp}/attend", json.dumps({"action": "going"}), me)
+compare("attend here, not live", "POST", f"/events/{kf}/attend", json.dumps({"action": "here", "lat": 51.1, "lng": 71.4}), me)
+compare("attend bad action", "POST", f"/events/{kf}/attend", json.dumps({"action": "dance"}), me)
+compare("attend unknown event", "POST", "/events/nope/attend", json.dumps({"action": "going"}), me)
+compare("attend cancel", "POST", f"/events/{gf}/attend", json.dumps({"action": "cancel"}), me,
+        kt_path=f"/events/{kf}/attend")
+compare("ticket status, none", "GET", f"/events/{kp}/ticket", None, me)
+ticket_keys = ("orderId", "eventId", "eventTitle", "ownerUserId")
+compare("purchase with guests", "POST", f"/events/{gp}/tickets/purchase",
+        json.dumps({"guests": [{}, {"userId": " "}]}), me, kt_path=f"/events/{kp}/tickets/purchase",
+        generated=True, also=ticket_keys)
+compare("purchase free", "POST", f"/events/{kf}/tickets/purchase", "{}", me)
+compare("purchase too many", "POST", f"/events/{kp}/tickets/purchase", json.dumps({"guests": [{}] * 10}), me)
+compare("purchase unknown", "POST", "/events/nope/tickets/purchase", "{}", me)
+compare("quick purchase", "POST", f"/events/{gp}/purchase", None, me, kt_path=f"/events/{kp}/purchase")
+compare("quick purchase free", "POST", f"/events/{kf}/purchase", None, me)
+compare("ticket status, paid", "GET", f"/events/{gp}/ticket", None, me, kt_path=f"/events/{kp}/ticket")
+compare("my tickets", "GET", "/tickets/my", None, me, generated=True, also=ticket_keys)
+st, _, mine = call(KT, "GET", "/tickets/my", None, me)
+mine = json.loads(mine)
+kt_t = next(t for t in mine if t["eventId"] == kp)
+go_t = next(t for t in mine if t["eventId"] == gp)
+kq = json.loads(call(KT, "GET", f"/tickets/{kt_t['id']}/qr", None, me)[2])["qrSecret"]
+gq = json.loads(call(GO, "GET", f"/tickets/{go_t['id']}/qr", None, me)[2])["qrSecret"]
+compare("qr of someone else's ticket", "GET", f"/tickets/{kt_t['id']}/qr", None, auth)
+compare("qr unknown", "GET", "/tickets/nope/qr", None, me)
+compare("checkin by the buyer", "POST", f"/tickets/{kt_t['id']}/checkin", json.dumps({"qrSecret": kq}), me)
+compare("checkin wrong qr", "POST", f"/tickets/{kt_t['id']}/checkin", json.dumps({"qrSecret": "x"}), auth)
+compare("checkin", "POST", f"/tickets/{go_t['id']}/checkin", json.dumps({"qrSecret": gq}), auth,
+        kt_path=f"/tickets/{kt_t['id']}/checkin", kt_body=json.dumps({"qrSecret": kq}), generated=True,
+        also=ticket_keys)
+compare("checkin twice", "POST", f"/tickets/{go_t['id']}/checkin", json.dumps({"qrSecret": gq}), auth,
+        kt_path=f"/tickets/{kt_t['id']}/checkin", kt_body=json.dumps({"qrSecret": kq}))
+compare("paid event after purchase", "GET", f"/events/{gp}", None, kt_path=f"/events/{kp}", generated=True,
+        also=("title", "organizerId"))
+compare("notifications after purchase", "GET", "/notifications", None, me, generated=True)
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
 # PATCH /users/me with nothing to change crashes Kotlin (Exposed builds an UPDATE without SET):
 # 500; Go answers the unchanged profile.
-EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty"}
+# A comment or a bell on an event that does not exist breaks a foreign key: Kotlin 500, Go 404.
+EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty",
+            "comment on unknown event", "bell on unknown event"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)

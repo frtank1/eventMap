@@ -26,6 +26,7 @@ type Deps struct {
 	Events      *v1.Events
 	MapData     *v1.MapData
 	Account     *v1.Account
+	Social      *v1.Social
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -88,6 +89,19 @@ func Routes(d Deps) chi.Router {
 		r.Get("/events/{id}/participants", a.Participants)
 		r.Get("/events/{id}/ratings", a.Ratings)
 		r.With(auth).Post("/events/{id}/rating", a.Rate)
+
+		so := d.Social
+		r.With(middleware.OptionalAuth(d.Verifier)).Get("/events/{id}/comments", so.Comments)
+		r.With(auth).Post("/events/{id}/comments", so.AddComment)
+		r.With(auth).Post("/comments/{id}/like", so.Like)
+		r.With(auth).Post("/events/{id}/remind", so.Remind)
+		r.With(auth).Post("/events/{id}/attend", so.Attend)
+		r.With(auth).Get("/events/{id}/ticket", so.TicketStatus)
+		r.With(auth).Post("/events/{id}/purchase", so.QuickPurchase)
+		r.With(auth).Post("/events/{id}/tickets/purchase", so.Purchase)
+		r.With(auth).Get("/tickets/my", so.MyTickets)
+		r.With(auth).Get("/tickets/{id}/qr", so.QR)
+		r.With(auth).Post("/tickets/{id}/checkin", so.Checkin)
 
 		r.Post("/auth/register", a.Register)
 		r.Post("/auth/login", a.Login)
