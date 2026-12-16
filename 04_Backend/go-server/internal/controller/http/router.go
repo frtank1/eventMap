@@ -1,0 +1,92 @@
+// Package http is the HTTP adapter: routing, middleware and the v1 handlers. The route table
+// mirrors the Kotlin Application.module() so clients see the same paths.
+package http
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/frtank1/eventmap/backend/internal/controller/http/httpx"
+	"github.com/frtank1/eventmap/backend/internal/controller/http/middleware"
+	v1 "github.com/frtank1/eventmap/backend/internal/controller/http/v1"
+)
+
+type Deps struct {
+	Log       *slog.Logger
+	CORSHosts []string
+	Verifier  middleware.Verifier
+	// MapDataHere: the map-data routes run in this process (MAPDATA_URL empty).
+	MapDataHere bool
+	Ready       func(ctx context.Context) error
+	Events      *v1.Events
+	MapData     *v1.MapData
+}
+
+func NewRouter(d Deps) http.Handler {
+	r := chi.NewRouter()
+	r.Use(chimw.RequestID, middleware.Logger(d.Log), httpx.Recover)
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })
+
+	// The public content channel has its own CORS policy (any origin). Do not widen API origins.
+	if d.MapDataHere {
+		r.Get("/world/manifest.json", d.MapData.WorldManifest)
+		r.Get("/world/places-manifest.json", d.MapData.PlacesManifest)
+		r.Get("/world/assets/{file}", d.MapData.WorldAsset)
+	}
+
+	r.Group(func(r chi.Router) {
+		r.Use(httpx.CORS(d.CORSHosts))
+		// Health check for Render: 200 without database or auth.
+		r.Get("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("OK")) })
+		// Readiness: the database answers. New in the Go server.
+		r.Get("/ready", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Ready(req.Context()); err != nil {
+				d.Log.Warn("not ready", "err", err)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("NOT READY"))
+				return
+			}
+			_, _ = w.Write([]byte("READY"))
+		})
+
+		auth := middleware.Auth(d.Verifier)
+		e := d.Events
+		r.Get("/events", e.List)
+		r.With(auth).Get("/events/my", e.Mine)
+		r.Get("/events/{id}", e.Get)
+		r.With(auth).Post("/events", e.Create)
+		r.With(auth).Post("/events/{id}/signals/{type}", e.Signal)
+		r.With(auth).Post("/events/{id}/join", e.Join)
+		r.With(auth).Post("/events/{id}/join/review", e.JoinReview)
+		r.With(auth).Patch("/events/{id}", e.Update)
+		r.With(auth).Delete("/events/{id}", e.Delete)
+		// «Предложить событие» without an account → moderation queue.
+		r.Post("/events/suggestions", e.SuggestHandler)
+
+		d.MapData.MountConsole(r)
+		r.Post("/admin/api/events/import", e.AdminImport)
+		r.Get("/admin/api/events", e.AdminList)
+		r.Post("/admin/events/{id}/review", e.AdminReview)
+
+		if d.MapDataHere {
+			m := d.MapData
+			r.Get("/venues/{buildingId}", m.Venue)
+			r.Post("/map/reports", m.SubmitReport)
+			m.MountPlanEditor(r)
+			r.Get("/admin/api/map-reports", m.AdminReports)
+			r.Post("/admin/map-reports/{id}/resolve", m.ResolveReport)
+		}
+	})
+	return otelhttp.NewHandler(r, "eventmap", otelhttp.WithSpanNameFormatter(func(_ string, req *http.Request) string {
+		if rc := chi.RouteContext(req.Context()); rc != nil && rc.RoutePattern() != "" {
+			return req.Method + " " + rc.RoutePattern()
+		}
+		return req.Method
+	}))
+}

@@ -1,0 +1,288 @@
+package http_test
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	httpctl "github.com/frtank1/eventmap/backend/internal/controller/http"
+	"github.com/frtank1/eventmap/backend/internal/controller/http/httpx"
+	v1 "github.com/frtank1/eventmap/backend/internal/controller/http/v1"
+	"github.com/frtank1/eventmap/backend/internal/entity"
+	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
+	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
+	"github.com/frtank1/eventmap/backend/internal/usecase/usecasetest"
+	"github.com/frtank1/eventmap/backend/pkg/jwtauth"
+)
+
+// Ported from the Kotlin route tests (EventChannelsTest, MapReportsTest, WorldRoutesTest):
+// the same requests, the same statuses and headers, on in-memory fakes.
+
+const adminKey = "test-only"
+
+type server struct {
+	h       http.Handler
+	events  *usecasetest.Events
+	reports *usecasetest.Reports
+	jwt     *jwtauth.Service
+}
+
+func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
+	t.Helper()
+	events, reports := usecasetest.NewEvents(), &usecasetest.Reports{}
+	venues := usecasetest.Venues{"landmark:mega": {BuildingID: "landmark:mega", Revision: "unmapped-1"}}
+	jwt := jwtauth.New("unit-test-secret-unit-test-secret", "eventmap", "eventmap-app")
+	world := fstest.MapFS{
+		"manifest.json": {Data: []byte(`{"v":2}`)},
+		"assets/" + strings.Repeat("a", 64) + ".json": {Data: []byte(`{}`)},
+	}
+	h := httpctl.NewRouter(httpctl.Deps{
+		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Verifier:    jwt,
+		MapDataHere: true,
+		Ready:       nil,
+		Events: &v1.Events{UC: eventuc.New(events, venues, time.Now), AdminKey: adminKey,
+			Suggest: httpx.NewLimiter(suggestPerClient, 300)},
+		MapData: &v1.MapData{Reports: mapreport.New(reports), World: world, Admin: fstest.MapFS{},
+			AdminKey: adminKey, ReportLimit: httpx.NewLimiter(reportsPerClient, 500)},
+	})
+	return &server{h: h, events: events, reports: reports, jwt: jwt}
+}
+
+type resp struct {
+	code   int
+	body   string
+	header http.Header
+}
+
+func (s *server) do(method, path, body string, headers ...string) resp {
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	s.h.ServeHTTP(rec, req)
+	return resp{rec.Code, rec.Body.String(), rec.Header()}
+}
+
+func suggestion(extra, title string, lat float64, start time.Time) string {
+	return `{"title":"` + title + `","description":"Музыка и еда","category":"music",` +
+		`"startAt":"` + start.UTC().Format(time.RFC3339) + `","endAt":"` + start.Add(3*time.Hour).UTC().Format(time.RFC3339) + `",` +
+		`"location":{"lat":` + ftoa(lat) + `,"lng":71.43,"name":"Двор на Кенесары"},` +
+		`"buildingId":"landmark:mega","sourceUrl":"https://example.org/fest","contact":"@guest"` + extra + `}`
+}
+
+func ftoa(f float64) string {
+	if f == 43.2 {
+		return "43.2"
+	}
+	return "51.128"
+}
+
+var soon = time.Now().Add(48 * time.Hour).Truncate(time.Hour)
+
+func TestGuestSuggestionWaitsForModeratorAndNeverLeaksContact(t *testing.T) {
+	s := newServer(t, 50, 10)
+	send := func(body string) resp { return s.do("POST", "/events/suggestions", body) }
+
+	ok := send(suggestion("", "Фестиваль во дворе", 51.128, soon))
+	if ok.code != 202 || ok.body != `{"status":"pending"}` || ok.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("accepted: %d %s %v", ok.code, ok.body, ok.header)
+	}
+	if got := s.do("GET", "/events", ""); got.body != "[]" {
+		t.Fatalf("a suggestion reached the map: %s", got.body)
+	}
+
+	checks := []struct {
+		body string
+		want int
+	}{
+		{suggestion("", "Фестиваль во дворе", 51.128, soon), 202},
+		{suggestion(`,"website":"http://spam"`, "Бот", 51.128, soon), 202},
+		{strings.Replace(suggestion("", "Фестиваль во дворе", 51.128, soon), `"music"`, `"casino"`, 1), 400},
+		{suggestion("", "Фестиваль во дворе", 43.2, soon), 400},
+		{suggestion("", "Фестиваль во дворе", 51.128, time.Now().Add(-48*time.Hour)), 400},
+		{"{not json", 400},
+		{suggestion(`,"description":"`+strings.Repeat("x", 20_000)+`"`, "Длинное", 51.128, soon), 413},
+	}
+	for i, c := range checks {
+		if got := send(c.body); got.code != c.want {
+			t.Errorf("check %d: got %d %s, want %d", i, got.code, got.body, c.want)
+		}
+	}
+	pending, _ := s.events.ByModeration(t.Context(), "pending", 10)
+	if len(pending) != 1 {
+		t.Fatalf("pending: %d", len(pending))
+	}
+	id := pending[0].ID
+
+	if got := s.do("GET", "/admin/api/events", ""); got.code != 403 {
+		t.Fatalf("queue without a key: %d", got.code)
+	}
+	if got := s.do("GET", "/admin/api/events?status=all", "", "X-Admin-Key", adminKey); got.code != 400 {
+		t.Fatalf("unknown status: %d", got.code)
+	}
+	if got := s.do("GET", "/admin/api/events", "", "X-Admin-Key", adminKey); !strings.Contains(got.body, "@guest") {
+		t.Fatalf("the moderator does not see the contact: %s", got.body)
+	}
+	review := func(decision string, headers ...string) int {
+		return s.do("POST", "/admin/events/"+id+"/review", `{"decision":"`+decision+`"}`, headers...).code
+	}
+	if code := review("approved"); code != 403 {
+		t.Fatalf("review without a key: %d", code)
+	}
+	if code := review("approved", "X-Admin-Key", adminKey); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	if code := review("rejected", "X-Admin-Key", adminKey); code != 409 {
+		t.Fatalf("a decision taken twice: %d", code)
+	}
+	public := s.do("GET", "/events", "")
+	if !strings.Contains(public.body, "Фестиваль во дворе") {
+		t.Fatalf("published event missing: %s", public.body)
+	}
+	if strings.Contains(public.body, "@guest") || strings.Contains(public.body, "contact") {
+		t.Fatalf("the contact leaked: %s", public.body)
+	}
+}
+
+func TestSuggestionRateLimitAnswers429WithRetryAfter(t *testing.T) {
+	s := newServer(t, 1, 10)
+	body := suggestion("", "Фестиваль во дворе", 51.128, soon)
+	if got := s.do("POST", "/events/suggestions", body, "X-Forwarded-For", "9.9.9.9, 10.0.0.1"); got.code != 202 {
+		t.Fatalf("first: %d", got.code)
+	}
+	// A client cannot escape the limit by prepending its own address: the proxy's last entry counts.
+	got := s.do("POST", "/events/suggestions", body, "X-Forwarded-For", "8.8.8.8, 10.0.0.1")
+	if got.code != 429 || got.header.Get("Retry-After") != "3600" {
+		t.Fatalf("limited: %d %v", got.code, got.header)
+	}
+}
+
+func TestLimiterCountsPerClientAndForTheWholeEndpoint(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	l := httpx.NewLimiter(2, 3)
+	l.Now = func() time.Time { return now }
+	want := []struct {
+		client string
+		ok     bool
+	}{{"1.1.1.1", true}, {"1.1.1.1", true}, {"1.1.1.1", false}, {"2.2.2.2", true}, {"3.3.3.3", false}}
+	for i, w := range want {
+		if got := l.TryAcquire(w.client); got != w.ok {
+			t.Fatalf("step %d (%s): got %v", i, w.client, got)
+		}
+	}
+	now = now.Add(time.Hour + time.Millisecond)
+	if !l.TryAcquire("1.1.1.1") {
+		t.Fatal("the window did not move")
+	}
+}
+
+func TestMapReportRoutesTrapBotsLimitAndKeepContactsForTheModerator(t *testing.T) {
+	s := newServer(t, 50, 3)
+	send := func(body string) resp { return s.do("POST", "/map/reports", body) }
+	ok := send(`{"kind":"wrong_entrance","lat":51.13,"lng":71.42,"comment":"вход со двора","contact":"@me"}`)
+	if ok.code != 202 || strings.Contains(ok.body, "@me") {
+		t.Fatalf("accepted: %d %s", ok.code, ok.body)
+	}
+	if got := send(`{"kind":"other","lat":51.13,"lng":71.42,"comment":"x","website":"spam"}`); got.code != 202 {
+		t.Fatalf("bot trap: %d", got.code)
+	}
+	if open, _ := s.reports.ByStatus(t.Context(), "open", 10); len(open) != 1 {
+		t.Fatalf("the bot trap kept something: %d", len(open))
+	}
+	if got := send("{bad"); got.code != 400 {
+		t.Fatalf("bad json: %d", got.code)
+	}
+	if got := send(`{"kind":"other","lat":51.13,"lng":71.42,"comment":"y"}`); got.code != 429 {
+		t.Fatalf("limit: %d", got.code)
+	}
+	if got := s.do("GET", "/admin/api/map-reports", ""); got.code != 403 {
+		t.Fatalf("queue without a key: %d", got.code)
+	}
+	if got := s.do("GET", "/admin/api/map-reports", "", "X-Admin-Key", adminKey); !strings.Contains(got.body, "@me") {
+		t.Fatalf("the moderator does not see the contact: %s", got.body)
+	}
+	open, _ := s.reports.ByStatus(t.Context(), "open", 10)
+	resolve := func(decision string) int {
+		return s.do("POST", "/admin/map-reports/"+open[0].ID+"/resolve", `{"decision":"`+decision+`"}`, "X-Admin-Key", adminKey).code
+	}
+	if code := resolve("fixed"); code != 200 {
+		t.Fatalf("resolve: %d", code)
+	}
+	if code := resolve("rejected"); code != 409 {
+		t.Fatalf("resolved twice: %d", code)
+	}
+}
+
+func TestWorldIsPublicAndImmutable(t *testing.T) {
+	s := newServer(t, 1, 1)
+	m := s.do("GET", "/world/manifest.json", "", "Origin", "null")
+	if m.code != 200 || m.header.Get("Access-Control-Allow-Origin") != "*" || m.header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("manifest: %d %v", m.code, m.header)
+	}
+	a := s.do("GET", "/world/assets/"+strings.Repeat("a", 64)+".json", "")
+	if a.code != 200 || !strings.Contains(a.header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("asset: %d %v", a.code, a.header)
+	}
+	for _, bad := range []string{"/world/assets/../manifest.json", "/world/assets/" + strings.Repeat("A", 64) + ".json", "/world/assets/x.json"} {
+		if got := s.do("GET", bad, ""); got.code != 404 {
+			t.Errorf("%s: %d", bad, got.code)
+		}
+	}
+}
+
+func TestAuthAndErrorsLookLikeKtor(t *testing.T) {
+	s := newServer(t, 1, 1)
+	if got := s.do("GET", "/events/my", ""); got.code != 401 || got.body != "" ||
+		got.header.Get("WWW-Authenticate") != `Bearer realm="eventmap"` {
+		t.Fatalf("no token: %d %q %v", got.code, got.body, got.header)
+	}
+	if got := s.do("GET", "/events/my", "", "Authorization", "Bearer nonsense"); got.code != 401 {
+		t.Fatalf("bad token: %d", got.code)
+	}
+	token, _ := s.jwt.Access("u1")
+	if got := s.do("GET", "/events/my", "", "Authorization", "Bearer "+token); got.code != 200 || got.body != "[]" {
+		t.Fatalf("my events: %d %s", got.code, got.body)
+	}
+	refresh, _ := s.jwt.Refresh("u1")
+	if got := s.do("GET", "/events/my", "", "Authorization", "Bearer "+refresh); got.code != 401 {
+		t.Fatalf("a refresh token opened the API: %d", got.code)
+	}
+	if got := s.do("GET", "/events?bbox=1,2,3", ""); got.code != 400 || !strings.Contains(got.body, `"code":"BAD_REQUEST"`) {
+		t.Fatalf("bad bbox: %d %s", got.code, got.body)
+	}
+	if got := s.do("GET", "/no-such-route", ""); got.code != 404 || got.body != "" {
+		t.Fatalf("404: %d %q", got.code, got.body)
+	}
+	if got := s.do("GET", "/health", ""); got.code != 200 || got.body != "OK" {
+		t.Fatalf("health: %d %q", got.code, got.body)
+	}
+}
+
+func TestCreateEventEndToEndThroughTheRouter(t *testing.T) {
+	s := newServer(t, 1, 1)
+	token, _ := s.jwt.Access("owner")
+	body := `{"title":"Пробежка","category":"Спорт","startAt":"` + soon.UTC().Format(time.RFC3339) +
+		`","location":{"lat":51.1,"lng":71.4,"name":"Набережная"}}`
+	got := s.do("POST", "/events", body, "Authorization", "Bearer "+token)
+	if got.code != 201 || !strings.Contains(got.body, `"organizerId":"owner"`) {
+		t.Fatalf("create: %d %s", got.code, got.body)
+	}
+	list, _ := s.events.Search(t.Context(), entity.EventQuery{})
+	if len(list) != 1 || list[0].SourceType != "initiator" {
+		t.Fatalf("stored: %+v", list)
+	}
+}
