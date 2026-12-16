@@ -147,3 +147,27 @@ type (
 		Add(ctx context.Context, userID, source string, sourceID *string, amount int) error
 	}
 )
+
+// Ports of friends, shared locations and invitations.
+type (
+	FriendRepo interface {
+		// Request: false = a request or a friendship already exists.
+		Request(ctx context.Context, fromID, toID string) (bool, error)
+		// Respond: false = no pending request, or the responder sent it.
+		Respond(ctx context.Context, userID, otherID string, accept bool) (bool, error)
+		ListFor(ctx context.Context, userID string) ([]entity.Friend, error)
+		AreFriends(ctx context.Context, a, b string) (bool, error)
+		Share(ctx context.Context, userID string, lat, lng float64) error
+		Stop(ctx context.Context, userID string) error
+		Locations(ctx context.Context, userID string, maxAgeMs int64) ([]entity.FriendLocation, error)
+	}
+
+	InvitationRepo interface {
+		Create(ctx context.Context, eventID, templateID string, guestUserIDs []string, linkToken *string) (entity.Invitation, error)
+		ByID(ctx context.Context, id string) (*entity.Invitation, error)
+		ByEvent(ctx context.Context, eventID string) (*entity.Invitation, error)
+		ByLinkToken(ctx context.Context, token string) (*entity.Invitation, error)
+		RSVPByUser(ctx context.Context, invitationID, userID, answer string, plusOne int) (bool, error)
+		RSVPByLink(ctx context.Context, invitationID, guestName, answer string, plusOne int) error
+	}
+)

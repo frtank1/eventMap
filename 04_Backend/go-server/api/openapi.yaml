@@ -28,6 +28,8 @@ tags:
   - name: tickets
   - name: business
   - name: quests
+  - name: friends
+  - name: invitations
 components:
   securitySchemes:
     bearer:
@@ -212,6 +214,29 @@ components:
         myProgress: { type: integer, default: 0 }
         myFinished: { type: boolean, default: false }
         myPrizeQr: { type: string }
+    Invitation:
+      type: object
+      required: [id, eventId, eventTitle, templateId]
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        eventTitle: { type: string }
+        templateId: { type: string }
+        link: { type: string, description: "/i/{token} when guests may come by link" }
+        guests:
+          type: array
+          description: "The organizer's view only; a guest's card leaves it out"
+          items:
+            type: object
+            required: [id, name]
+            properties: { id: { type: string }, userId: { type: string }, name: { type: string }, rsvp: { type: string, enum: [yes, no] }, plusOne: { type: integer, default: 0 } }
+        going: { type: integer, default: 0, description: "yes answers plus their +1s" }
+        declined: { type: integer, default: 0 }
+        silent: { type: integer, default: 0 }
+    Rsvp:
+      type: object
+      required: [answer]
+      properties: { answer: { type: string, enum: [yes, no] }, plusOne: { type: integer, default: 0, minimum: 0, maximum: 5 }, guestName: { type: string } }
     Status:
       type: object
       properties: { status: { type: string, example: pending } }
@@ -1299,3 +1324,153 @@ paths:
         "400": { description: "decision: approved | rejected" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: "NOT_FOUND" }
+  /friends:
+    get:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "Friends and requests"
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, required: [userId, name, status], properties: { userId: { type: string }, name: { type: string }, status: { type: string, enum: [accepted, pending_out, pending_in] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /friends/request:
+    post:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [userId], properties: { userId: { type: string } } } } } }
+      responses:
+        "201": { description: "Sent; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: "SELF, BAD_REQUEST, ALREADY, USER_NOT_FOUND", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /friends/respond:
+    post:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [userId, accept], properties: { userId: { type: string }, accept: { type: boolean } } } } } }
+      responses:
+        "200": { description: "Accepted or declined; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NO_REQUEST: nothing pending, or the responder sent it" }
+  /friends/location:
+    post:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      description: "Only while the sharing switch is on; friends see it for 15 minutes."
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [lat, lng], properties: { lat: { type: number }, lng: { type: number } } } } } }
+      responses:
+        "202": { description: "Stored; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Sharing stopped; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /friends/locations:
+    get:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      description: "Confirmed friends only, fixes of the last 15 minutes."
+      responses:
+        "200":
+          description: "Positions"
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, required: [userId, lat, lng], properties: { userId: { type: string }, name: { type: string }, lat: { type: number }, lng: { type: number }, agoLabel: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /friends/{id}/wave:
+    post:
+      tags: [friends]
+      security: [ { bearer: [] } ]
+      description: "«Позвать с собой»: an in-app notification to a friend."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Sent; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "NOT_FRIENDS" }
+  /events/{id}/friends-going:
+    get:
+      tags: [friends, events]
+      security: [ { bearer: [] } ]
+      parameters: [ { $ref: "#/components/parameters/EventId" } ]
+      responses:
+        "200":
+          description: "My friends marked going; up to three names"
+          content:
+            application/json:
+              schema: { type: object, required: [count, names], properties: { count: { type: integer }, names: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /invitations:
+    post:
+      tags: [invitations]
+      security: [ { bearer: [] } ]
+      description: "The event's organizer; one invitation per event."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId]
+              properties:
+                eventId: { type: string }
+                templateId: { type: string, default: classic }
+                guestUserIds: { type: array, items: { type: string } }
+                allowLink: { type: boolean, default: true }
+      responses:
+        "201": { description: "Created", content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+        "422": { description: "FORBIDDEN, ALREADY_EXISTS, NO_GUESTS, USER_NOT_FOUND", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /invitations/{id}:
+    get:
+      tags: [invitations]
+      security: [ { bearer: [] } ]
+      description: "A guest's card, without the other guests."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Card", content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND, or not on the list" }
+  /invitations/{id}/rsvp:
+    post:
+      tags: [invitations]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Rsvp" } } } }
+      responses:
+        "200": { description: "Answered; empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND: not on the list" }
+        "422": { description: "BAD_ANSWER, BAD_PLUS_ONE" }
+  /events/{id}/rsvp:
+    get:
+      tags: [invitations, events]
+      security: [ { bearer: [] } ]
+      description: "The organizer's dashboard: every guest and the counters."
+      parameters: [ { $ref: "#/components/parameters/EventId" } ]
+      responses:
+        "200": { description: "Dashboard", content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "FORBIDDEN: not the organizer" }
+        "404": { description: "NOT_FOUND: no event or no invitation" }
+  /i/{token}:
+    get:
+      tags: [invitations]
+      description: "The public web card by link, no account; without the guest list."
+      parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Card", content: { application/json: { schema: { $ref: "#/components/schemas/Invitation" } } } }
+        "404": { description: "NOT_FOUND" }
+  /i/{token}/rsvp:
+    post:
+      tags: [invitations]
+      description: "A guest without the app answers with a name; plusOne is clamped to 0..5."
+      parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Rsvp" } } } }
+      responses:
+        "200": { description: "Answered; empty body" }
+        "404": { description: "NOT_FOUND" }
+        "422": { description: "BAD_ANSWER, NAME_REQUIRED" }

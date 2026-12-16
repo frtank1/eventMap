@@ -528,15 +528,106 @@ compare("quest (player)", "GET", f"/quests/{gqid}", None, me, kt_path=f"/quests/
 compare("quests nearby (player)", "GET", f"/quests/nearby?bbox={box}", None, me)
 compare("notifications after quests", "GET", "/notifications", None, me, generated=True)
 
+# ---------- friends, shared locations, invitations and RSVP (phase 2b) ----------
+def person(tag, name):
+    st, _, body = call(KT, "POST", "/auth/register",
+                       json.dumps({"email": f"{tag}{run}@example.test", "password": "secret-1", "name": name}))
+    assert st in (200, 201), (st, body)
+    j = json.loads(body)
+    return {"Authorization": "Bearer " + j["accessToken"]}, j["user"]["id"]
+
+
+(fak, fak_id), (fbk, fbk_id) = person("fak", "Аня"), person("fbk", "Боря")
+(fag, fag_id), (fbg, fbg_id) = person("fag", "Аня"), person("fbg", "Боря")
+twin = lambda name, method, path_g, path_k, body_g=None, body_k=None, h_g=None, h_k=None, **kw: compare(
+    name, method, path_g, body_g, h_g, kt_path=path_k, kt_body=body_k, kt_headers=h_k, **kw)
+compare("friends, none", "GET", "/friends", None, fag, kt_headers=fak)
+compare("friend request self", "POST", "/friends/request", json.dumps({"userId": fak_id}), fak)
+compare("friend request blank", "POST", "/friends/request", json.dumps({"userId": " "}), fak)
+compare("friend request without token", "POST", "/friends/request", json.dumps({"userId": fbk_id}))
+compare("friend request unknown user", "POST", "/friends/request", json.dumps({"userId": "nope"}), fak)
+compare("ERR friend request missing user", "POST", "/friends/request", "{}", fak)
+twin("friend request", "POST", "/friends/request", "/friends/request", json.dumps({"userId": fbg_id}),
+     json.dumps({"userId": fbk_id}), fag, fak)
+twin("friend request back is already", "POST", "/friends/request", "/friends/request", json.dumps({"userId": fag_id}),
+     json.dumps({"userId": fak_id}), fbg, fbk)
+twin("friends, pending out", "GET", "/friends", "/friends", h_g=fag, h_k=fak, generated=True, also=("userId",))
+twin("friends, pending in", "GET", "/friends", "/friends", h_g=fbg, h_k=fbk, generated=True, also=("userId",))
+twin("friend respond by the sender", "POST", "/friends/respond", "/friends/respond",
+     json.dumps({"userId": fbg_id, "accept": True}), json.dumps({"userId": fbk_id, "accept": True}), fag, fak)
+twin("wave before accepting", "POST", f"/friends/{fbg_id}/wave", f"/friends/{fbk_id}/wave", h_g=fag, h_k=fak)
+twin("friend accept", "POST", "/friends/respond", "/friends/respond",
+     json.dumps({"userId": fag_id, "accept": True}), json.dumps({"userId": fak_id, "accept": True}), fbg, fbk)
+twin("friend accept twice", "POST", "/friends/respond", "/friends/respond",
+     json.dumps({"userId": fag_id, "accept": True}), json.dumps({"userId": fak_id, "accept": True}), fbg, fbk)
+twin("friends, accepted", "GET", "/friends", "/friends", h_g=fag, h_k=fak, generated=True, also=("userId",))
+twin("wave", "POST", f"/friends/{fbg_id}/wave", f"/friends/{fbk_id}/wave", h_g=fag, h_k=fak)
+twin("notifications after wave", "GET", "/notifications", "/notifications", h_g=fbg, h_k=fbk, generated=True)
+twin("share location", "POST", "/friends/location", "/friends/location", json.dumps({"lat": 51.1, "lng": 71.4}),
+     json.dumps({"lat": 51.1, "lng": 71.4}), fbg, fbk)
+compare("ERR share location without lng", "POST", "/friends/location", json.dumps({"lat": 51.1}), fbk)
+twin("friend locations", "GET", "/friends/locations", "/friends/locations", h_g=fag, h_k=fak, generated=True,
+     also=("userId",))
+twin("stop sharing", "DELETE", "/friends/location", "/friends/location", h_g=fbg, h_k=fbk)
+twin("friend locations after stop", "GET", "/friends/locations", "/friends/locations", h_g=fag, h_k=fak)
+call(KT, "POST", f"/events/{kf}/attend", json.dumps({"action": "going"}), fbk)
+call(GO, "POST", f"/events/{gf}/attend", json.dumps({"action": "going"}), fbg)
+twin("friends going", "GET", f"/events/{gf}/friends-going", f"/events/{kf}/friends-going", h_g=fag, h_k=fak)
+compare("friends going without token", "GET", f"/events/{kf}/friends-going", None)
+
+inv_keys = ("eventId", "userId", "link")
+compare("invitation unknown event", "POST", "/invitations", json.dumps({"eventId": "nope"}), auth)
+compare("invitation by a stranger", "POST", "/invitations", json.dumps({"eventId": kf}), me)
+compare("invitation without guests or link", "POST", "/invitations", json.dumps({"eventId": kp, "allowLink": False}), auth)
+compare("ERR invitation missing event", "POST", "/invitations", "{}", auth)
+compare("invitation unknown guest", "POST", "/invitations", json.dumps({"eventId": kp, "guestUserIds": ["nope"]}), auth)
+a, b = twin("invitation", "POST", "/invitations", "/invitations",
+            json.dumps({"eventId": gf, "templateId": " ", "guestUserIds": [fbg_id, fbg_id]}),
+            json.dumps({"eventId": kf, "templateId": " ", "guestUserIds": [fbk_id, fbk_id]}), auth, auth,
+            generated=True, also=inv_keys)
+ki, gi = json.loads(a[2]), json.loads(b[2])
+ktok, gtok = ki["link"][3:], gi["link"][3:]
+twin("invitation already exists", "POST", "/invitations", "/invitations", json.dumps({"eventId": gf}),
+     json.dumps({"eventId": kf}), auth, auth)
+twin("invitation card for a guest", "GET", f"/invitations/{gi['id']}", f"/invitations/{ki['id']}", h_g=fbg, h_k=fbk,
+     generated=True, also=inv_keys)
+twin("invitation card, not on the list", "GET", f"/invitations/{gi['id']}", f"/invitations/{ki['id']}", h_g=fag, h_k=fak)
+compare("invitation card unknown", "GET", "/invitations/nope", None, fbk)
+twin("rsvp bad answer", "POST", f"/invitations/{gi['id']}/rsvp", f"/invitations/{ki['id']}/rsvp",
+     json.dumps({"answer": "maybe"}), json.dumps({"answer": "maybe"}), fbg, fbk)
+twin("rsvp bad plus one", "POST", f"/invitations/{gi['id']}/rsvp", f"/invitations/{ki['id']}/rsvp",
+     json.dumps({"answer": "yes", "plusOne": 6}), json.dumps({"answer": "yes", "plusOne": 6}), fbg, fbk)
+twin("rsvp not on the list", "POST", f"/invitations/{gi['id']}/rsvp", f"/invitations/{ki['id']}/rsvp",
+     json.dumps({"answer": "yes"}), json.dumps({"answer": "yes"}), fag, fak)
+twin("rsvp", "POST", f"/invitations/{gi['id']}/rsvp", f"/invitations/{ki['id']}/rsvp",
+     json.dumps({"answer": "yes", "plusOne": 2}), json.dumps({"answer": "yes", "plusOne": 2}), fbg, fbk)
+twin("web card", "GET", f"/i/{gtok}", f"/i/{ktok}", generated=True, also=inv_keys)
+compare("web card unknown", "GET", "/i/nope", None)
+twin("web rsvp without a name", "POST", f"/i/{gtok}/rsvp", f"/i/{ktok}/rsvp", json.dumps({"answer": "yes"}),
+     json.dumps({"answer": "yes"}))
+twin("web rsvp bad answer", "POST", f"/i/{gtok}/rsvp", f"/i/{ktok}/rsvp", json.dumps({"answer": "x", "guestName": "Т"}),
+     json.dumps({"answer": "x", "guestName": "Т"}))
+compare("web rsvp unknown", "POST", "/i/nope/rsvp", json.dumps({"answer": "yes", "guestName": "Т"}))
+twin("web rsvp", "POST", f"/i/{gtok}/rsvp", f"/i/{ktok}/rsvp", json.dumps({"answer": "no", "guestName": " Тётя ", "plusOne": 9}),
+     json.dumps({"answer": "no", "guestName": " Тётя ", "plusOne": 9}))
+twin("rsvp dashboard", "GET", f"/events/{gf}/rsvp", f"/events/{kf}/rsvp", h_g=auth, h_k=auth, generated=True,
+     also=inv_keys)
+twin("rsvp dashboard for a guest", "GET", f"/events/{gf}/rsvp", f"/events/{kf}/rsvp", h_g=fbg, h_k=fbk)
+compare("rsvp dashboard, no invitation", "GET", f"/events/{kp}/rsvp", None, auth)
+compare("rsvp dashboard unknown event", "GET", "/events/nope/rsvp", None, auth)
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
 # PATCH /users/me with nothing to change crashes Kotlin (Exposed builds an UPDATE without SET):
 # 500; Go answers the unchanged profile.
 # A comment or a bell on an event that does not exist breaks a foreign key: Kotlin 500, Go 404.
+# A friend request or an invitation for an account that does not exist: Kotlin 500, Go 422 USER_NOT_FOUND.
 EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty",
             "comment on unknown event", "bell on unknown event",
-            "ERR business apply missing fields", "ERR quest missing points"}
+            "ERR business apply missing fields", "ERR quest missing points",
+            "friend request unknown user", "ERR friend request missing user", "ERR share location without lng",
+            "ERR invitation missing event", "invitation unknown guest"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)

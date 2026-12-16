@@ -28,6 +28,7 @@ type Deps struct {
 	Account     *v1.Account
 	Social      *v1.Social
 	Business    *v1.Business
+	Friends     *v1.Friends
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -117,6 +118,22 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Post("/quests/{id}/points/{pid}/checkin", b.QuestCheckin)
 		r.With(auth).Get("/quests/{id}/points/{pid}/receipt-code", b.ReceiptCode)
 		r.Post("/admin/quests/{id}/review", b.ReviewQuest)
+
+		f := d.Friends
+		r.With(auth).Get("/friends", f.List)
+		r.With(auth).Post("/friends/location", f.Share)
+		r.With(auth).Delete("/friends/location", f.Stop)
+		r.With(auth).Get("/friends/locations", f.Locations)
+		r.With(auth).Post("/friends/{id}/wave", f.Wave)
+		r.With(auth).Post("/friends/request", f.Request)
+		r.With(auth).Post("/friends/respond", f.Respond)
+		r.With(auth).Get("/events/{id}/friends-going", f.FriendsGoing)
+		r.With(auth).Post("/invitations", f.CreateInvitation)
+		r.With(auth).Get("/invitations/{id}", f.Invitation)
+		r.With(auth).Post("/invitations/{id}/rsvp", f.RSVP)
+		r.With(auth).Get("/events/{id}/rsvp", f.Dashboard)
+		r.Get("/i/{token}", f.ByToken)
+		r.Post("/i/{token}/rsvp", f.RSVPByLink)
 
 		r.Post("/auth/register", a.Register)
 		r.Post("/auth/login", a.Login)

@@ -22,6 +22,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/account"
 	"github.com/frtank1/eventmap/backend/internal/usecase/business"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
+	"github.com/frtank1/eventmap/backend/internal/usecase/friends"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/usecasetest"
@@ -55,6 +56,7 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 	accounts.EventExists = func(id string) bool { e, _ := events.ByID(context.Background(), id); return e != nil }
 	store := usecasetest.NewSocial(accounts)
 	biz := usecasetest.NewBiz()
+	fr := usecasetest.NewFriends(accounts)
 	accountUC := &account.UseCase{Users: accounts, Tokens: accounts.RefreshTokens(), JWT: jwt,
 		Passwords: usecasetest.PlainPasswords{}, Organizers: accounts.Organizers(), Subscriptions: accounts.Subscriptions(),
 		Notifications: accounts.Notifications(), Ratings: accounts.RatingsRepo(), Attendance: accounts.Attendance(),
@@ -73,6 +75,8 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 			Attendance: accounts.Attendance(), Tickets: store.TicketRepo(), Notifications: accounts.Notifications()}},
 		Business: &v1.Business{AdminKey: adminKey, UC: &business.UseCase{Business: biz.BusinessRepo(), Quests: biz.QuestRepo(),
 			XP: biz.XPRepo(), Notifications: accounts.Notifications(), Secret: adminKey}},
+		Friends: &v1.Friends{Now: time.Now, UC: &friends.UseCase{Friends: fr.FriendRepo(), Invitations: fr.InvitationRepo(),
+			Events: events, Users: accounts, Attendance: accounts.Attendance(), Notifications: accounts.Notifications()}},
 	})
 	return &server{h: h, events: events, reports: reports, jwt: jwt, accounts: accounts}
 }
