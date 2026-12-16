@@ -29,6 +29,7 @@ type Deps struct {
 	Social      *v1.Social
 	Business    *v1.Business
 	Friends     *v1.Friends
+	Game        *v1.Game
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -134,6 +135,16 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Get("/events/{id}/rsvp", f.Dashboard)
 		r.Get("/i/{token}", f.ByToken)
 		r.Post("/i/{token}/rsvp", f.RSVPByLink)
+
+		g := d.Game
+		r.Get("/districts/leaderboard", g.Districts)
+		r.With(auth).Get("/game/profile", g.Profile)
+		r.With(auth).Get("/game/missions", g.Missions)
+		r.With(auth).Get("/map/fog", g.Fog)
+		r.With(auth).Get("/game/leaderboard/users", g.Users)
+		r.With(auth).Post("/capsules", g.CreateCapsule)
+		r.With(auth).Get("/capsules/nearby", g.NearbyCapsules)
+		r.With(auth).Post("/capsules/{id}/open", g.OpenCapsule)
 
 		r.Post("/auth/register", a.Register)
 		r.Post("/auth/login", a.Login)

@@ -271,8 +271,8 @@ func (h *Business) AddAnimation(w http.ResponseWriter, r *http.Request) {
 
 // ---------- quests ----------
 
-// questBbox: Kotlin drops parts that are not numbers; anything but four numbers means "no box".
-func questBbox(raw string) *entity.Bbox {
+// lenientBbox (quests, capsules): Kotlin drops parts that are not numbers; anything but four numbers means "no box".
+func lenientBbox(raw string) *entity.Bbox {
 	if raw == "" {
 		return nil
 	}
@@ -289,7 +289,7 @@ func questBbox(raw string) *entity.Bbox {
 }
 
 func (h *Business) Nearby(w http.ResponseWriter, r *http.Request) {
-	list, err := h.UC.Nearby(r.Context(), questBbox(r.URL.Query().Get("bbox")), middleware.UserID(r))
+	list, err := h.UC.Nearby(r.Context(), lenientBbox(r.URL.Query().Get("bbox")), middleware.UserID(r))
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

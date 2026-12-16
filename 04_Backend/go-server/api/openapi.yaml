@@ -30,6 +30,7 @@ tags:
   - name: quests
   - name: friends
   - name: invitations
+  - name: game
 components:
   securitySchemes:
     bearer:
@@ -237,6 +238,19 @@ components:
       type: object
       required: [answer]
       properties: { answer: { type: string, enum: [yes, no] }, plusOne: { type: integer, default: 0, minimum: 0, maximum: 5 }, guestName: { type: string } }
+    Capsule:
+      type: object
+      required: [id, lat, lng, recipientType, opened, mine]
+      properties:
+        id: { type: string }
+        lat: { type: number }
+        lng: { type: number }
+        recipientType: { type: string, enum: [user, self_1y, public] }
+        opened: { type: boolean }
+        mine: { type: boolean }
+        mediaUrl: { type: string, description: "Hidden from others until opened" }
+        bodyText: { type: string, description: "Hidden from others until opened" }
+        opensAtMs: { type: integer, format: int64 }
     Status:
       type: object
       properties: { status: { type: string, example: pending } }
@@ -1474,3 +1488,101 @@ paths:
         "200": { description: "Answered; empty body" }
         "404": { description: "NOT_FOUND" }
         "422": { description: "BAD_ANSWER, NAME_REQUIRED" }
+  /districts/leaderboard:
+    get:
+      tags: [game]
+      description: "Top 10 districts by visitors."
+      responses:
+        "200":
+          description: "Districts"
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, required: [districtId, name, visits], properties: { districtId: { type: string }, name: { type: string }, visits: { type: integer, format: int64 } } } }
+  /game/profile:
+    get:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "XP, level, badges, districts"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [xp, level, levelTitle, nextLevelXp, badges, districtsVisited, districtsTotal]
+                properties:
+                  xp: { type: integer, format: int64 }
+                  level: { type: integer, minimum: 1, maximum: 7 }
+                  levelTitle: { type: string }
+                  nextLevelXp: { type: integer, format: int64 }
+                  badges: { type: array, items: { type: object, required: [code, title], properties: { code: { type: string }, title: { type: string }, emoji: { type: string } } } }
+                  districtsVisited: { type: integer }
+                  districtsTotal: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /game/missions:
+    get:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "Active missions"
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, required: [id, kind, progress, target, rewardXp, multiplier], properties: { id: { type: string }, kind: { type: string }, progress: { type: integer }, target: { type: integer }, rewardXp: { type: integer }, multiplier: { type: number, format: float } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /map/fog:
+    get:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Opened districts", content: { application/json: { schema: { type: object, required: [visitedDistrictIds], properties: { visitedDistrictIds: { type: array, items: { type: string } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /game/leaderboard/users:
+    get:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: scope, in: query, schema: { type: string, enum: [global, friends], default: global }, description: "friends: accepted friends and me; anything else: the top 50" } ]
+      responses:
+        "200":
+          description: "Players by XP"
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, required: [userId, name, xp, level, rank, isMe], properties: { userId: { type: string }, name: { type: string }, xp: { type: integer, format: int64 }, level: { type: integer }, rank: { type: integer }, isMe: { type: boolean } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /capsules:
+    post:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      description: "user: a friend opens it on the spot; self_1y: I open it in a year; public: anyone on the spot."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng, recipientType]
+              properties: { lat: { type: number }, lng: { type: number }, mediaUrl: { type: string }, bodyText: { type: string }, recipientType: { type: string, enum: [user, self_1y, public] }, recipientId: { type: string } }
+      responses:
+        "201": { description: "Left", content: { application/json: { schema: { $ref: "#/components/schemas/Capsule" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: "EMPTY, RECIPIENT_REQUIRED, NOT_FRIEND, BAD_RECIPIENT", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /capsules/nearby:
+    get:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: bbox, in: query, schema: { type: string }, description: "swLat,swLng,neLat,neLng; without four numbers, everywhere" } ]
+      responses:
+        "200": { description: "Mine, addressed to me and public ones", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Capsule" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /capsules/{id}/open:
+    post:
+      tags: [game]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { lat: { type: number }, lng: { type: number } } } } } }
+      responses:
+        "200": { description: "Opened, with its content", content: { application/json: { schema: { $ref: "#/components/schemas/Capsule" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND" }
+        "422": { description: "FORBIDDEN, TOO_EARLY, GEO_REQUIRED, TOO_FAR (within 100 m)" }

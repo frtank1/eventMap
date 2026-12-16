@@ -26,6 +26,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/usecase/business"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
 	"github.com/frtank1/eventmap/backend/internal/usecase/friends"
+	"github.com/frtank1/eventmap/backend/internal/usecase/game"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/social"
 	"github.com/frtank1/eventmap/backend/internal/usecase/venue"
@@ -77,6 +78,7 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 			XP: acc.XP(), Notifications: acc.Notifications(), Secret: cfg.AdminKey}},
 		Friends: &v1.Friends{Now: now, UC: &friends.UseCase{Friends: acc.Friends(), Invitations: acc.Invitations(),
 			Events: eventRepo, Users: acc, Attendance: acc.Attendance(), Notifications: acc.Notifications()}},
+		Game: &v1.Game{UC: &game.UseCase{Game: acc.Game(), Capsules: acc.Capsules(), Friends: acc.Friends(), Users: acc, Now: now}},
 	}, nil
 }
 

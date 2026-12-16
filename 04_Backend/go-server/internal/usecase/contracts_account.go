@@ -171,3 +171,25 @@ type (
 		RSVPByLink(ctx context.Context, invitationID, guestName, answer string, plusOne int) error
 	}
 )
+
+// Ports of the game layer: XP totals, badges, missions, districts and time capsules.
+type (
+	GameRepo interface {
+		XPTotal(ctx context.Context, userID string) (int64, error)
+		XPTotals(ctx context.Context, userIDs []string) (map[string]int64, error)
+		// TopUsers: by XP, highest first.
+		TopUsers(ctx context.Context, limit int) ([]entity.UserScore, error)
+		Badges(ctx context.Context, userID string) ([]entity.Badge, error)
+		Missions(ctx context.Context, userID string) ([]entity.Mission, error)
+		DistrictsTotal(ctx context.Context) (int, error)
+		VisitedDistricts(ctx context.Context, userID string) ([]string, error)
+		DistrictLeaderboard(ctx context.Context) ([]entity.DistrictScore, error)
+	}
+
+	CapsuleRepo interface {
+		Create(ctx context.Context, c entity.TimeCapsule) (entity.TimeCapsule, error)
+		ByID(ctx context.Context, id string) (*entity.TimeCapsule, error)
+		NearbyFor(ctx context.Context, userID string, bbox *entity.Bbox) ([]entity.TimeCapsule, error)
+		MarkOpened(ctx context.Context, id, by string) error
+	}
+)

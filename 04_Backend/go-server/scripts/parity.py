@@ -69,8 +69,18 @@ def ties(v):
     return isinstance(v, list) and all(isinstance(e, dict) and "startAt" in e and "id" in e for e in v)
 
 
+def by_rank(rows, key):
+    """A ranked list with ties: Kotlin leaves the order within a tie (and who makes the cut at the
+    limit) to the planner. Same scores in the same sequence; the same rows above the lowest score."""
+    scores = [r[key] for r in rows]
+    low = min(scores) if scores else None
+    above = sorted((json.dumps({k: v for k, v in r.items() if k != "rank"}, sort_keys=True, ensure_ascii=False)
+                    for r in rows if r[key] != low))
+    return {"scores": scores, "above the lowest": above}
+
+
 def compare(name, method, path, body=None, headers=None, generated=False, kt_path=None, kt_body=None, also=(),
-            guest=False, unordered=False, kt_headers=None):
+            guest=False, unordered=False, kt_headers=None, ranked=None):
     """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked.
     kt_headers: the Kotlin request is sent as another user (one business account per user)."""
     ha = {**(kt_headers if kt_headers is not None else headers or {}), **(client() if guest else {})}
@@ -97,6 +107,8 @@ def compare(name, method, path, body=None, headers=None, generated=False, kt_pat
                 # Events with the same startAt have no defined order on either server (ORDER BY
                 # start_at only): compare them within a tie by id. Repeated runs in one hour create ties.
                 ja, jb = sorted(ja, key=lambda e: (e["startAt"], e["id"])), sorted(jb, key=lambda e: (e["startAt"], e["id"]))
+            if ranked and isinstance(ja, list) and isinstance(jb, list):
+                ja, jb = by_rank(ja, ranked), by_rank(jb, ranked)
             if generated:
                 ja, jb = mask(ja, GENERATED | set(also)), mask(jb, GENERATED | set(also))
             same = ja == jb
@@ -616,6 +628,52 @@ twin("rsvp dashboard for a guest", "GET", f"/events/{gf}/rsvp", f"/events/{kf}/r
 compare("rsvp dashboard, no invitation", "GET", f"/events/{kp}/rsvp", None, auth)
 compare("rsvp dashboard unknown event", "GET", "/events/nope/rsvp", None, auth)
 
+# ---------- game: profile, missions, fog, leaderboards, time capsules (phase 2b) ----------
+# Badges, missions, districts and visits have no API (the pulse job and check-ins write them):
+# with PARITY_PSQL the script inserts the same rows for the Kotlin twin and the Go twin.
+if os.environ.get("PARITY_PSQL"):
+    import subprocess
+    sql = f"""
+    INSERT INTO districts (id, name, geojson) VALUES ('d{run}a', 'Есиль {run}', '{{}}'), ('d{run}b', 'Алматы {run}', '{{}}');
+    INSERT INTO badges (id, code, title, emoji) VALUES ('b{run}', 'first{run}', 'Первый выход', '🏅');
+    """
+    for u in (fak_id, fag_id):
+        sql += f"""
+        INSERT INTO district_visits (user_id, district_id) VALUES ('{u}', 'd{run}a'), ('{u}', 'd{run}b');
+        INSERT INTO user_badges (user_id, badge_id) VALUES ('{u}', 'b{run}');
+        INSERT INTO missions (id, user_id, kind, progress, target, reward_xp, multiplier) VALUES
+          ('m{run}{u[:8]}1', '{u}', 'friend_event', 1, 3, 50, 2.5), ('m{run}{u[:8]}2', '{u}', 'new_district', 0, 1, 20, 1);
+        INSERT INTO missions (id, user_id, kind, target, status) VALUES ('m{run}{u[:8]}3', '{u}', 'old', 1, 'done');
+        INSERT INTO xp_events (id, user_id, source, amount) VALUES ('x{run}{u[:8]}', '{u}', 'mission', 340);"""
+    for u in (fbk_id, fbg_id):
+        sql += f"\n        INSERT INTO xp_events (id, user_id, source, amount) VALUES ('x{run}{u[:8]}', '{u}', 'mission', 1600);"
+    sql += f"\n    INSERT INTO district_visits (user_id, district_id) VALUES ('{fbk_id}', 'd{run}b'), ('{fbg_id}', 'd{run}b');"
+    subprocess.run(["psql", os.environ["PARITY_PSQL"], "-qc", sql], check=True)
+compare("districts leaderboard", "GET", "/districts/leaderboard", None, ranked="visits")
+compare("game profile without token", "GET", "/game/profile", None)
+twin("game profile", "GET", "/game/profile", "/game/profile", h_g=fag, h_k=fak)
+twin("game profile, empty", "GET", "/game/profile", "/game/profile", h_g=bg, h_k=bk)
+twin("game missions", "GET", "/game/missions", "/game/missions", h_g=fag, h_k=fak, generated=True)
+twin("fog", "GET", "/map/fog", "/map/fog", h_g=fag, h_k=fak)
+twin("fog, empty", "GET", "/map/fog", "/map/fog", h_g=bg, h_k=bk)
+twin("players, friends", "GET", "/game/leaderboard/users?scope=friends", "/game/leaderboard/users?scope=friends",
+     h_g=fag, h_k=fak, generated=True, also=("userId",))
+twin("players, friends of a loner", "GET", "/game/leaderboard/users?scope=friends", "/game/leaderboard/users?scope=friends",
+     h_g=bg, h_k=bk, generated=True, also=("userId", "name"))  # the twins are named bizkt / bizgo
+compare("players, global", "GET", "/game/leaderboard/users", None, me, ranked="xp")
+compare("players, unknown scope is global", "GET", "/game/leaderboard/users?scope=city", None, me, ranked="xp")
+_, stranger_id = person("capstr", "Чужой")
+cap = {"lat": 51.128, "lng": 71.43, "bodyText": "Привет из прошлого"}
+compare("capsule empty", "POST", "/capsules", json.dumps({**cap, "bodyText": " ", "recipientType": "public"}), fak)
+compare("capsule without a friend", "POST", "/capsules", json.dumps({**cap, "recipientType": "user"}), fak)
+compare("capsule for a stranger", "POST", "/capsules", json.dumps({**cap, "recipientType": "user", "recipientId": stranger_id}), fak)
+compare("capsule bad recipient", "POST", "/capsules", json.dumps({**cap, "recipientType": "all"}), fak)
+compare("ERR capsule missing lat", "POST", "/capsules", json.dumps({"lng": 71.43, "recipientType": "public"}), fak)
+compare("capsule create (Kotlin schema mismatch)", "POST", "/capsules", json.dumps({**cap, "recipientType": "public"}), fak,
+        generated=True)
+compare("capsules nearby (Kotlin schema mismatch)", "GET", "/capsules/nearby?bbox=51,71,52,72", None, fak)
+compare("capsule open unknown (Kotlin schema mismatch)", "POST", "/capsules/nope/open", "{}", fak)
+
 # ---------- report ----------
 # Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
 # required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
@@ -623,11 +681,15 @@ compare("rsvp dashboard unknown event", "GET", "/events/nope/rsvp", None, auth)
 # 500; Go answers the unchanged profile.
 # A comment or a bell on an event that does not exist breaks a foreign key: Kotlin 500, Go 404.
 # A friend request or an invitation for an account that does not exist: Kotlin 500, Go 422 USER_NOT_FOUND.
+# Time capsules: Kotlin maps opens_at_ms/opened_at_ms, the Flyway schema has opens_at/opened_at, so
+# every Kotlin request that reaches the table is a 500; Go uses the schema's columns.
 EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty",
             "comment on unknown event", "bell on unknown event",
             "ERR business apply missing fields", "ERR quest missing points",
             "friend request unknown user", "ERR friend request missing user", "ERR share location without lng",
-            "ERR invitation missing event", "invitation unknown guest"}
+            "ERR invitation missing event", "invitation unknown guest", "ERR capsule missing lat",
+            "capsule create (Kotlin schema mismatch)", "capsules nearby (Kotlin schema mismatch)",
+            "capsule open unknown (Kotlin schema mismatch)"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)
