@@ -18,6 +18,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/controller/http/httpx"
 	v1 "github.com/frtank1/eventmap/backend/internal/controller/http/v1"
 	"github.com/frtank1/eventmap/backend/internal/entity"
+	"github.com/frtank1/eventmap/backend/internal/usecase/account"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/usecasetest"
@@ -34,6 +35,8 @@ type server struct {
 	events  *usecasetest.Events
 	reports *usecasetest.Reports
 	jwt     *jwtauth.Service
+	// accounts backs auth, profile, feed and ratings.
+	accounts *usecasetest.Accounts
 }
 
 func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
@@ -45,6 +48,11 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 		"manifest.json": {Data: []byte(`{"v":2}`)},
 		"assets/" + strings.Repeat("a", 64) + ".json": {Data: []byte(`{}`)},
 	}
+	accounts := usecasetest.NewAccounts()
+	accountUC := &account.UseCase{Users: accounts, Tokens: accounts.RefreshTokens(), JWT: jwt,
+		Passwords: usecasetest.PlainPasswords{}, Organizers: accounts.Organizers(), Subscriptions: accounts.Subscriptions(),
+		Notifications: accounts.Notifications(), Ratings: accounts.RatingsRepo(), Attendance: accounts.Attendance(),
+		Events: events, Business: accounts.Business(), Now: time.Now}
 	h := httpctl.NewRouter(httpctl.Deps{
 		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Verifier:    jwt,
@@ -54,8 +62,9 @@ func newServer(t *testing.T, suggestPerClient, reportsPerClient int) *server {
 			Suggest: httpx.NewLimiter(suggestPerClient, 300)},
 		MapData: &v1.MapData{Reports: mapreport.New(reports), World: world, Admin: fstest.MapFS{},
 			AdminKey: adminKey, ReportLimit: httpx.NewLimiter(reportsPerClient, 500)},
+		Account: &v1.Account{UC: accountUC, Now: time.Now},
 	})
-	return &server{h: h, events: events, reports: reports, jwt: jwt}
+	return &server{h: h, events: events, reports: reports, jwt: jwt, accounts: accounts}
 }
 
 type resp struct {

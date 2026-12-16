@@ -22,6 +22,7 @@ import (
 	"github.com/frtank1/eventmap/backend/internal/repo/static"
 	"github.com/frtank1/eventmap/backend/internal/repo/webapi"
 	"github.com/frtank1/eventmap/backend/internal/usecase"
+	"github.com/frtank1/eventmap/backend/internal/usecase/account"
 	eventuc "github.com/frtank1/eventmap/backend/internal/usecase/event"
 	"github.com/frtank1/eventmap/backend/internal/usecase/mapreport"
 	"github.com/frtank1/eventmap/backend/internal/usecase/venue"
@@ -29,6 +30,7 @@ import (
 	"github.com/frtank1/eventmap/backend/pkg/httpserver"
 	"github.com/frtank1/eventmap/backend/pkg/jwtauth"
 	"github.com/frtank1/eventmap/backend/pkg/logger"
+	"github.com/frtank1/eventmap/backend/pkg/passwords"
 	"github.com/frtank1/eventmap/backend/pkg/postgres"
 	"github.com/frtank1/eventmap/backend/pkg/telemetry"
 )
@@ -49,16 +51,23 @@ func Build(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*httpctl.D
 	if !mapDataHere {
 		catalog = webapi.NewVenues(cfg.MapDataURL)
 	}
-	events := eventuc.New(persistent.NewEventRepo(pool), catalog, now)
+	eventRepo := persistent.NewEventRepo(pool)
+	events := eventuc.New(eventRepo, catalog, now)
+	jwt := jwtauth.New(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience)
+	acc := persistent.NewAccountRepo(pool)
+	accounts := &account.UseCase{Users: acc, Tokens: acc.RefreshTokens(), JWT: jwt, Passwords: passwords.New(),
+		Organizers: acc.Organizers(), Subscriptions: acc.Subscriptions(), Notifications: acc.Notifications(),
+		Ratings: acc.Ratings(), Attendance: acc.Attendance(), Events: eventRepo, Business: acc.Business(), Now: now}
 	return &httpctl.Deps{
 		Log:         log,
 		CORSHosts:   cfg.CORSHosts,
-		Verifier:    jwtauth.New(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience),
+		Verifier:    jwt,
 		MapDataHere: mapDataHere,
 		Ready:       pool.Ping,
 		Events:      &v1.Events{UC: events, AdminKey: cfg.AdminKey, Suggest: httpx.NewLimiter(5, 300)},
 		MapData: &v1.MapData{Venues: venues, Reports: mapreport.New(persistent.NewMapReportRepo(pool)),
 			World: static.World(), Admin: static.Admin(), AdminKey: cfg.AdminKey, ReportLimit: httpx.NewLimiter(10, 500)},
+		Account: &v1.Account{UC: accounts, Now: now},
 	}, nil
 }
 

@@ -25,6 +25,7 @@ type Deps struct {
 	Ready       func(ctx context.Context) error
 	Events      *v1.Events
 	MapData     *v1.MapData
+	Account     *v1.Account
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -82,6 +83,37 @@ func Routes(d Deps) chi.Router {
 		r.With(auth).Delete("/events/{id}", e.Delete)
 		// «Предложить событие» without an account → moderation queue.
 		r.Post("/events/suggestions", e.SuggestHandler)
+
+		a := d.Account
+		r.Get("/events/{id}/participants", a.Participants)
+		r.Get("/events/{id}/ratings", a.Ratings)
+		r.With(auth).Post("/events/{id}/rating", a.Rate)
+
+		r.Post("/auth/register", a.Register)
+		r.Post("/auth/login", a.Login)
+		r.Post("/auth/refresh", a.Refresh)
+		r.Post("/auth/logout", a.Logout)
+		r.Post("/auth/password/forgot", a.PasswordStub)
+		r.Post("/auth/password/reset", a.PasswordStub)
+		r.With(auth).Post("/auth/interests", a.Interests)
+
+		r.Get("/organizers/{id}", a.Organizer)
+		r.Get("/organizers/{id}/events", a.OrganizerEvents)
+		r.With(auth).Post("/organizers/{id}/subscribe", a.Subscribe())
+		r.With(auth).Delete("/organizers/{id}/subscribe", a.Unsubscribe())
+
+		r.With(auth).Get("/users/me", a.Me)
+		r.With(auth).Patch("/users/me", a.UpdateMe)
+		r.With(auth).Get("/users/{id}/history", a.History)
+
+		r.With(auth).Get("/feed", a.Feed)
+		r.With(auth).Get("/notifications", a.Notifications)
+		r.With(auth).Post("/notifications/read-all", a.ReadAll)
+		r.With(auth).Get("/subscriptions", a.Subscriptions)
+		r.With(auth).Get("/subscription-requests", a.SubscriptionRequests)
+		r.With(auth).Post("/subscription-requests/{id}/approve", a.ApproveRequest())
+		r.With(auth).Post("/subscription-requests/{id}/reject", a.RejectRequest())
+		r.Get("/search", a.Search)
 
 		d.MapData.MountConsole(r)
 		r.Post("/admin/api/events/import", e.AdminImport)

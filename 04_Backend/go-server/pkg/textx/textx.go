@@ -89,3 +89,12 @@ func Deref[T any](p *T, def T) T {
 	}
 	return *p
 }
+
+// Sub16 is Kotlin's substring(from, to) in UTF-16 units; callers check the length first.
+func Sub16(s string, from, to int) string {
+	u := utf16.Encode([]rune(s))
+	if from < 0 || to > len(u) || from > to {
+		return ""
+	}
+	return string(utf16.Decode(u[from:to]))
+}

@@ -1,0 +1,90 @@
+package usecase
+
+import (
+	"context"
+
+	"github.com/frtank1/eventmap/backend/internal/entity"
+)
+
+// Ports of the account, profile and feed scenarios.
+type (
+	UserRepo interface {
+		ByEmail(ctx context.Context, email string) (*entity.User, error)
+		ByID(ctx context.Context, id string) (*entity.User, error)
+		ByIDs(ctx context.Context, ids []string) ([]entity.User, error)
+		Create(ctx context.Context, email, name, passwordHash string) (entity.User, error)
+		SearchByName(ctx context.Context, q string, limit int) ([]entity.User, error)
+		// UpdateProfile: nil leaves the field as is. nil result = no such user.
+		UpdateProfile(ctx context.Context, id string, name, bio *string) (*entity.User, error)
+		SaveInterests(ctx context.Context, id string, interests []string) (bool, error)
+	}
+
+	RefreshTokenRepo interface {
+		Save(ctx context.Context, hash, userID string, expiresAtMs int64) error
+		Find(ctx context.Context, hash string) (*entity.RefreshToken, error)
+		Revoke(ctx context.Context, hash string) error
+	}
+
+	// TokenIssuer signs JWTs (HS256, the Kotlin claims).
+	TokenIssuer interface {
+		Access(userID string) (string, error)
+		Refresh(userID string) (string, error)
+	}
+
+	// PasswordHasher is bcrypt; a port so tests stay fast.
+	PasswordHasher interface {
+		Hash(password string) (string, error)
+		Matches(hash, password string) bool
+	}
+
+	OrganizerRepo interface {
+		ByID(ctx context.Context, id string) (*entity.Organizer, error)
+		SearchByName(ctx context.Context, q string, limit int) ([]entity.Organizer, error)
+	}
+
+	SubscriptionRepo interface {
+		Subscribe(ctx context.Context, userID, organizerID string) (bool, error)
+		Unsubscribe(ctx context.Context, userID, organizerID string) error
+		OrganizersOf(ctx context.Context, userID string) ([]entity.Organizer, error)
+		CountFor(ctx context.Context, userID string) (int, error)
+		OrganizerIDsOf(ctx context.Context, userID string) ([]string, error)
+		RequestsFor(ctx context.Context, userID string) ([]entity.SubscriptionRequest, error)
+		RespondRequest(ctx context.Context, id, targetUserID string, approve bool) (bool, error)
+	}
+
+	NotificationRepo interface {
+		Add(ctx context.Context, userID, typ, text string) error
+		ListFor(ctx context.Context, userID string, limit int) ([]entity.Notification, error)
+		MarkAllRead(ctx context.Context, userID string) error
+	}
+
+	RatingRepo interface {
+		// Rate upserts the user's rating; nil = no such event.
+		Rate(ctx context.Context, eventID, userID string, value int, review string, tags []string) (*entity.EventRating, error)
+		ByEvent(ctx context.Context, eventID string, limit int) ([]entity.EventRating, error)
+	}
+
+	AttendanceRepo interface {
+		Set(ctx context.Context, userID, eventID, typ string) error
+		Remove(ctx context.Context, userID, eventID string) error
+		Get(ctx context.Context, userID, eventID string) (*entity.Attendance, error)
+		// CountGoing = going marks + anonymous active tickets; cached in events.going_count.
+		CountGoing(ctx context.Context, eventID string) (int64, error)
+		EventIDsOf(ctx context.Context, userID, typ string) ([]string, error)
+		UserIDsOf(ctx context.Context, eventID, typ string) ([]string, error)
+	}
+
+	// EventLists are the event reads the feed, history and search need.
+	EventLists interface {
+		ByIDs(ctx context.Context, ids []string) ([]entity.Event, error)
+		ByOrganizer(ctx context.Context, organizerID string) ([]entity.Event, error)
+		ByOrganizers(ctx context.Context, organizerIDs []string, limit int) ([]entity.Event, error)
+		SearchText(ctx context.Context, text string, limit int) ([]entity.Event, error)
+		CategoriesLike(ctx context.Context, text string, limit int) ([]string, error)
+	}
+
+	// BusinessStatus: the status of the user's business account, "" when there is none.
+	BusinessStatus interface {
+		StatusOf(ctx context.Context, userID string) (string, error)
+	}
+)

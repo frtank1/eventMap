@@ -10,7 +10,8 @@
 | Что | Статус |
 |---|---|
 | Фаза 1: события, предложения гостей, модерация, редакционный импорт, `/world`, здания и редактор планов, «Неточность на карте», админ-консоль | **есть в коде, проверено** (тесты + сравнение с Kotlin) |
-| Фаза 2: auth, пользователи, лента, поиск, соцфункции, билеты, бизнес, квесты, друзья, игра, медиа/видео/Mux, push, демо-данные | **ещё на Kotlin**, не перенесено |
+| Фаза 2а: регистрация и вход, refresh/logout, интересы, профиль `/users/me`, история, лента, уведомления, подписки на организаторов, заявки, поиск, организаторы, оценки, участники | **есть в коде, проверено** (тесты + сравнение с Kotlin), 16.12.2026 |
+| Фаза 2б/2в: соцфункции (комментарии, лайки, «иду»), билеты, бизнес, квесты, друзья, игра, карта-пульс, медиа/видео/Mux, push, демо-данные | **ещё на Kotlin**, не перенесено |
 | Деплой Go-сервера на Render | **не делался**, переключение только по слову владельца |
 | Docker-образ | Dockerfile есть, локально **не собирался** (Docker на Маке не запущен); собирается в CI |
 | golangci-lint | конфиг есть, локально **не запускался** (не установлен); запускается в CI |
@@ -29,7 +30,8 @@ config/                       переменные окружения (те же
 internal/
   entity/                     домен: типы и правила (валидация событий, планы зданий), без SQL/HTTP/JSON
   usecase/                    сценарии; contracts.go — порты (EventRepo, VenueCatalog, MapReportRepo, …)
-    event/ venue/ mapreport/
+    contracts_account.go      порты аккаунтов: UserRepo, RefreshTokenRepo, TokenIssuer, PasswordHasher, …
+    event/ venue/ mapreport/ account/
     usecasetest/              фейки портов в памяти для тестов
   repo/
     persistent/               PostgreSQL: pgx v5 + sqlc (queries/*.sql → dbq/), транзакции, блокировки строк
@@ -37,9 +39,9 @@ internal/
     webapi/                   каталог зданий по HTTP, если задан MAPDATA_URL
   controller/http/            chi: роутер, middleware (JWT, CORS, логи), v1-обработчики и DTO
   app/                        сборка зависимостей (DI), запуск, graceful shutdown
-pkg/                          переиспользуемое: postgres, kjson, textx, jwtauth, logger, telemetry, httpserver
+pkg/                          переиспользуемое: postgres, kjson, textx, jwtauth, passwords (bcrypt), logger, telemetry, httpserver
 migrations/                   goose: копии Flyway V1–V18
-api/openapi.yaml              контракт фазы 1 (тест сверяет его с роутером)
+api/openapi.yaml              контракт перенесённых маршрутов (тест сверяет его с роутером)
 scripts/parity.py             сравнение ответов Kotlin и Go
 ```
 
@@ -94,15 +96,40 @@ Docker: `docker build -f go-server/Dockerfile 04_Backend` (контекст — 
   `text/plain; charset=UTF-8` у `/health`.
 - `sqlc diff` чистый, `go vet` чистый.
 
+### Фаза 2а (16.12.2026, вечер)
+
+- Перенесено 25 маршрутов: `/auth/*` (register, login, refresh, logout, password/forgot и
+  reset — заглушки 200, как в Kotlin, interests), `/users/me` GET/PATCH, `/users/{id}/history`,
+  `/feed`, `/notifications`, `/notifications/read-all`, `/subscriptions`, `/subscription-requests`
+  (+ approve/reject), `/search`, `/organizers/{id}` (+ events, subscribe POST/DELETE),
+  `/events/{id}/ratings`, `/events/{id}/rating`, `/events/{id}/participants`.
+- Совместимость сессий: refresh-токены хранятся как sha256-хэш в той же таблице, ротация отзывает
+  старый. Пароли — bcrypt `$2a$`, как у jBCrypt.
+- Юнит-тесты: +12 (bcrypt, правила регистрации и длины пароля в UTF-16, вход, ротация и истечение
+  refresh, профиль и счётчики, интересы, история, оценки, подписки и заявки, поиск; маршруты
+  через роутер). Интеграционные на PostgreSQL: +3 (аккаунты и сессии, подписки/лента/уведомления
+  с одновременными подписками, оценки с пересчётом `rating_avg` как у Exposed — до двух знаков,
+  «иду» = отметки + анонимные билеты). Всего 37 юнит- и 14 интеграционных тестов, все проходят
+  с `-race`, три прогона подряд.
+- Сравнение с Kotlin: **132 из 132 запросов** одинаковые (52 новых), 4 осознанных отличия ниже.
+  Go вошёл в аккаунт, созданный Kotlin (хэш jBCrypt читается), и каждый сервер принял
+  refresh-токен, выпущенный другим. Для организатора скрипт вставляет строку через psql
+  (`PARITY_PSQL`), API создания организаторов нет.
+
 ## Осознанные отличия от Kotlin
 
 1. Тело, которое не разбирается как JSON (или без обязательного поля), в `POST /events`,
    `PATCH /events/{id}` и подобных: Kotlin отвечает 500 INTERNAL (необработанное исключение),
    Go — 400 BAD_REQUEST «Некорректный запрос». Клиенты в обоих случаях показывают ошибку.
+   То же для `POST /auth/login` и `/auth/register` без `email` или `password`.
 2. JSON без отступов (Kotlin форматирует с отступами). Содержимое идентично, ответы меньше.
 3. Новый `GET /ready` — 200, если база отвечает (для проверки готовности); `/health` как был.
 4. Числа вида 1e7 Go пишет как `1E+07`, Kotlin — `1.0E7`; в реальных данных (координаты, цены)
    не встречается.
+5. `PATCH /users/me`, где менять нечего (`{}` или только пустое имя): Kotlin падает с 500
+   (Exposed строит UPDATE без SET), Go возвращает профиль без изменений.
+6. Двойное нажатие «Подписаться» одновременно: Kotlin проверял и вставлял, второй запрос мог
+   получить 500 на первичном ключе; Go вставляет с `ON CONFLICT DO NOTHING`, оба ответа 200.
 
 ## Не проверено
 

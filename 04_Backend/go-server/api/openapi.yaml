@@ -1,13 +1,14 @@
 openapi: 3.1.0
 info:
-  title: EventMap API (Go server, phase 1)
+  title: EventMap API (Go server)
   version: "1.0.0"
   description: |
     The same contract as the Kotlin (Ktor) server: paths, statuses and JSON shapes match, so the
     web and mobile clients do not change. Fields equal to their default are omitted from
     responses (kotlinx encodeDefaults = false); the plan editor API writes every field.
     Errors are `{"error":{"code","message"}}`; a 500 never carries the cause.
-    Phase 2 routes (auth, social, tickets, media, …) are still served by the Kotlin server.
+    Routes not listed here (social, tickets, business, quests, friends, game, media, push) are
+    still served only by the Kotlin server; they are being ported slice by slice.
 servers:
   - url: http://localhost:8080
 tags:
@@ -18,6 +19,11 @@ tags:
   - name: world
   - name: venues
   - name: map-reports
+  - name: auth
+  - name: profile
+  - name: feed
+  - name: organizers
+  - name: ratings
 components:
   securitySchemes:
     bearer:
@@ -63,6 +69,70 @@ components:
           properties:
             code: { type: string, example: BAD_REQUEST }
             message: { type: string, example: Некорректный запрос }
+    Auth:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, user]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        expiresIn: { type: integer, description: "Access token lifetime, seconds (900)" }
+        user:
+          type: object
+          required: [id, name]
+          properties: { id: { type: string }, name: { type: string }, avatarUrl: { type: string } }
+    Tokens:
+      type: object
+      required: [accessToken, refreshToken, expiresIn]
+      properties: { accessToken: { type: string }, refreshToken: { type: string }, expiresIn: { type: integer } }
+    RefreshToken:
+      type: object
+      required: [refreshToken]
+      properties: { refreshToken: { type: string } }
+    Profile:
+      type: object
+      required: [id, name, username]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        username: { type: string }
+        bio: { type: string }
+        avatarUrl: { type: string }
+        subscriptions: { type: integer }
+        subscribers: { type: integer }
+        eventsCount: { type: integer }
+        isOrganizer: { type: boolean }
+        isVerified: { type: boolean }
+    Organizer:
+      type: object
+      required: [id, name, bio, isVerified, eventsCount, subscribers]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        bio: { type: string }
+        avatarUrl: { type: string }
+        isVerified: { type: boolean }
+        eventsCount: { type: integer }
+        subscribers: { type: integer }
+        isSubscribed: { type: boolean }
+    Rating:
+      type: object
+      required: [value]
+      properties:
+        value: { type: integer, minimum: 1, maximum: 5 }
+        review: { type: string }
+        authorName: { type: string }
+        dateLabel: { type: string, example: "5 мин назад" }
+        tags: { type: array, items: { type: string } }
+    SearchHit:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [events, organizers, people, genres] }
+        title: { type: string }
+        subtitle: { type: string }
+        eventId: { type: string }
+        emoji: { type: string }
     Status:
       type: object
       properties: { status: { type: string, example: pending } }
@@ -578,3 +648,270 @@ paths:
         "400": { description: "decision: fixed | rejected" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { description: "NOT_OPEN" }
+  /auth/register:
+    post:
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties: { email: { type: string }, password: { type: string, minLength: 6 }, name: { type: string } }
+      responses:
+        "200": { description: "Account and session", content: { application/json: { schema: { $ref: "#/components/schemas/Auth" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/login:
+    post:
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties: { email: { type: string }, password: { type: string } }
+      responses:
+        "200": { description: "Session", content: { application/json: { schema: { $ref: "#/components/schemas/Auth" } } } }
+        "401": { description: "Wrong email or password (JSON error body)" }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      description: "Rotates the session: the old refresh token is revoked."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RefreshToken" } } } }
+      responses:
+        "200": { description: "New pair", content: { application/json: { schema: { $ref: "#/components/schemas/Tokens" } } } }
+        "401": { description: "Unknown, revoked or expired refresh token (JSON error body)" }
+  /auth/logout:
+    post:
+      tags: [auth]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RefreshToken" } } } }
+      responses:
+        "200": { description: "Revoked (empty body)" }
+  /auth/password/forgot:
+    post:
+      tags: [auth]
+      description: "Not built yet: answers 200 and does nothing, as on the Kotlin server."
+      responses:
+        "200": { description: "Empty body" }
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      description: "Not built yet: answers 200 and does nothing, as on the Kotlin server."
+      responses:
+        "200": { description: "Empty body" }
+  /auth/interests:
+    post:
+      tags: [auth, profile]
+      security: [ { bearer: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { interests: { type: array, items: { type: string }, maxItems: 30 } } }
+      responses:
+        "200": { description: "Saved (empty body)" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /users/me:
+    get:
+      tags: [profile]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Own profile", content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "USER_NOT_FOUND" }
+    patch:
+      tags: [profile]
+      security: [ { bearer: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { displayName: { type: string }, bio: { type: string } } }
+      responses:
+        "200": { description: "Updated profile", content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "USER_NOT_FOUND" }
+  /users/{id}/history:
+    get:
+      tags: [profile]
+      security: [ { bearer: [] } ]
+      description: "Private: only `me` or the caller's own id; anyone else's answers []."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: "Visited events, newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [eventId, title]
+                  properties: { eventId: { type: string }, title: { type: string }, dateLabel: { type: string, example: "1 июл · 20:00" }, category: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /feed:
+    get:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "Events of followed organizers"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, eventId, title]
+                  properties: { id: { type: string }, eventId: { type: string }, title: { type: string }, organizerName: { type: string }, timeLabel: { type: string }, category: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /notifications:
+    get:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "Latest 50, newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, text]
+                  properties: { id: { type: string }, type: { type: string, default: info }, text: { type: string }, timeLabel: { type: string }, read: { type: boolean } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /notifications/read-all:
+    post:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /subscriptions:
+    get:
+      tags: [feed, organizers]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: tab, in: query, schema: { type: string, enum: [organizers, genres, people], default: organizers } } ]
+      responses:
+        "200":
+          description: "Followed organizers; other tabs are not built and answer []"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties: { id: { type: string }, name: { type: string }, type: { type: string }, subtitle: { type: string }, emoji: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /subscription-requests:
+    get:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      responses:
+        "200":
+          description: "Pending requests, newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string }, subtitle: { type: string } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /subscription-requests/{id}/approve:
+    post:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "REQUEST_NOT_FOUND" }
+  /subscription-requests/{id}/reject:
+    post:
+      tags: [feed]
+      security: [ { bearer: [] } ]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Empty body" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "REQUEST_NOT_FOUND" }
+  /search:
+    get:
+      tags: [feed]
+      description: "Open to guests. A query under two characters finds nothing."
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string, enum: [events, organizers, people, genres], default: events } }
+      responses:
+        "200": { description: "Hits", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } } } }
+  /organizers/{id}:
+    get:
+      tags: [organizers]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Organizer", content: { application/json: { schema: { $ref: "#/components/schemas/Organizer" } } } }
+        "404": { description: "NOT_FOUND" }
+  /organizers/{id}/events:
+    get:
+      tags: [organizers, events]
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "Their events", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Event" } } } } }
+  /organizers/{id}/subscribe:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [organizers]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Following (empty body)" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND" }
+    delete:
+      tags: [organizers]
+      security: [ { bearer: [] } ]
+      responses:
+        "200": { description: "Not following (empty body)" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "NOT_FOUND" }
+  /events/{id}/participants:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    get:
+      tags: [events]
+      parameters: [ { name: type, in: query, schema: { type: string, enum: [going, was], default: going } } ]
+      responses:
+        "200":
+          description: "Users with that mark"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string }, avatarUrl: { type: string }, type: { type: string } } }
+  /events/{id}/ratings:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    get:
+      tags: [ratings]
+      responses:
+        "200": { description: "Latest 50, newest first", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Rating" } } } } }
+  /events/{id}/rating:
+    parameters: [ { $ref: "#/components/parameters/EventId" } ]
+    post:
+      tags: [ratings]
+      security: [ { bearer: [] } ]
+      description: "Upserts the caller's rating and marks the event visited (history)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties: { value: { type: integer }, review: { type: string, maxLength: 2000 }, tags: { type: array, items: { type: string }, maxItems: 10 } }
+      responses:
+        "200": { description: "Saved", content: { application/json: { schema: { $ref: "#/components/schemas/Rating" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "EVENT_NOT_FOUND" }
+        "422": { description: "BAD_VALUE: value outside 1..5" }

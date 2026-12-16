@@ -16,6 +16,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -28,6 +29,7 @@ results = []
 
 def call(base, method, path, body=None, headers=None):
     data = body.encode() if isinstance(body, str) else body
+    path = urllib.parse.quote(path, safe="/?&=%:,")
     req = urllib.request.Request(base + path, data=data, method=method, headers=headers or {})
     if data is not None and "Content-Type" not in (headers or {}):
         req.add_header("Content-Type", "application/json")
@@ -59,6 +61,11 @@ def mask(v, keys):
 formats = []
 
 
+def ties(v):
+    return isinstance(v, list) and all(isinstance(e, dict) and "startAt" in e and "id" in e for e in v) and \
+        [e["startAt"] for e in v] == sorted(e["startAt"] for e in v)
+
+
 def compare(name, method, path, body=None, headers=None, generated=False, kt_path=None, kt_body=None, also=(),
             guest=False):
     """generated=True: each server acts on its own row; ids, timestamps and `also` keys are masked."""
@@ -79,6 +86,10 @@ def compare(name, method, path, body=None, headers=None, generated=False, kt_pat
     if ba != bb:
         try:
             ja, jb = json.loads(ba), json.loads(bb)
+            if ties(ja) and ties(jb):
+                # Events with the same startAt have no defined order on either server (ORDER BY
+                # start_at only): compare them within a tie by id. Repeated runs in one hour create ties.
+                ja, jb = sorted(ja, key=lambda e: (e["startAt"], e["id"])), sorted(jb, key=lambda e: (e["startAt"], e["id"]))
             if generated:
                 ja, jb = mask(ja, GENERATED | set(also)), mask(jb, GENERATED | set(also))
             same = ja == jb
@@ -247,10 +258,89 @@ compare("reads after the writes", "GET", "/events", None, None)
 compare("my events after the writes", "GET", "/events/my", None, auth)
 compare("delete own event", "DELETE", f"/events/{go_event}", None, auth, kt_path=f"/events/{kt_event}")
 
+# ---------- accounts, profile, feed, organizers, ratings (phase 2a) ----------
+# An organizer row has no API: with PARITY_PSQL (a psql connection string to the shared database)
+# one is inserted; without it the organizer checks compare two 404s.
+org = f"org{run}"
+if os.environ.get("PARITY_PSQL"):
+    import subprocess
+    subprocess.run(["psql", os.environ["PARITY_PSQL"], "-qc",
+                    f"INSERT INTO organizers (id, name, bio) VALUES ('{org}', 'Джаз-клуб {run}', '')"], check=True)
+
+email = f"acc{run}@example.test"
+tok_keys = ("accessToken", "refreshToken")
+compare("register", "POST", "/auth/register", json.dumps({"email": email + ".go", "password": "secret-1"}),
+        kt_body=json.dumps({"email": email, "password": "secret-1"}), generated=True, also=tok_keys)
+compare("register duplicate", "POST", "/auth/register", json.dumps({"email": email, "password": "secret-1"}))
+compare("register bad email", "POST", "/auth/register", json.dumps({"email": "nope", "password": "secret-1"}))
+compare("register short password", "POST", "/auth/register", json.dumps({"email": "x" + email, "password": "12345"}))
+# The Go server logs in to an account the Kotlin server created: jBCrypt hashes are read by Go.
+a, b = compare("login (Kotlin-made account)", "POST", "/auth/login",
+               json.dumps({"email": " " + email + " ", "password": "secret-1"}), generated=True, also=tok_keys)
+kt_session, go_session = json.loads(a[2]), json.loads(b[2])
+compare("login wrong password", "POST", "/auth/login", json.dumps({"email": email, "password": "wrong-1"}))
+compare("login unknown email", "POST", "/auth/login", json.dumps({"email": "no" + email, "password": "secret-1"}))
+compare("ERR login missing password", "POST", "/auth/login", json.dumps({"email": email}))
+# Each server rotates a refresh token the other one issued (one table of hashes).
+a, b = compare("refresh (cross-issued)", "POST", "/auth/refresh",
+               json.dumps({"refreshToken": kt_session["refreshToken"]}), generated=True, also=tok_keys,
+               kt_body=json.dumps({"refreshToken": go_session["refreshToken"]}))
+compare("refresh reuse is refused", "POST", "/auth/refresh", json.dumps({"refreshToken": kt_session["refreshToken"]}),
+        kt_body=json.dumps({"refreshToken": go_session["refreshToken"]}))
+compare("refresh junk", "POST", "/auth/refresh", json.dumps({"refreshToken": "junk"}))
+compare("logout", "POST", "/auth/logout", json.dumps({"refreshToken": json.loads(b[2])["refreshToken"]}),
+        kt_body=json.dumps({"refreshToken": json.loads(a[2])["refreshToken"]}))
+compare("password forgot stub", "POST", "/auth/password/forgot", "{}")
+compare("password reset stub", "POST", "/auth/password/reset", "{}")
+me = {"Authorization": "Bearer " + kt_session["accessToken"]}
+compare("interests", "POST", "/auth/interests", json.dumps({"interests": ["музыка", " ", "еда"]}), me)
+compare("interests without token", "POST", "/auth/interests", json.dumps({"interests": []}))
+
+compare("GET /users/me", "GET", "/users/me", None, me)
+compare("PATCH /users/me", "PATCH", "/users/me", json.dumps({"displayName": "  Дина ", "bio": " Люблю джаз "}), me)
+compare("PATCH /users/me blank name", "PATCH", "/users/me", json.dumps({"displayName": "   "}), me)
+compare("PATCH /users/me empty", "PATCH", "/users/me", "{}", me)
+compare("/users/me without token", "GET", "/users/me", None)
+
+rate = json.dumps({"value": 4, "review": "Хорошо", "tags": [" звук ", ""]})
+compare("rate", "POST", f"/events/{go_event}/rating", rate, me, kt_path=f"/events/{kt_event}/rating")
+compare("rate again (upsert)", "POST", f"/events/{go_event}/rating", json.dumps({"value": 5}), me,
+        kt_path=f"/events/{kt_event}/rating")
+compare("rate bad value", "POST", f"/events/{kt_event}/rating", json.dumps({"value": 9}), me)
+compare("rate unknown event", "POST", "/events/nope/rating", json.dumps({"value": 3}), me)
+compare("ratings", "GET", f"/events/{go_event}/ratings", None, kt_path=f"/events/{kt_event}/ratings")
+compare("participants was", "GET", f"/events/{go_event}/participants?type=was", None,
+        kt_path=f"/events/{kt_event}/participants?type=was")
+compare("participants going (default)", "GET", f"/events/{kt_event}/participants", None)
+compare("history", "GET", "/users/me/history", None, me)
+compare("someone else's history", "GET", "/users/someone/history", None, me)
+compare("rated event cache", "GET", f"/events/{go_event}", None, kt_path=f"/events/{kt_event}", generated=True)
+
+compare("organizer", "GET", f"/organizers/{org}", None)
+compare("organizer unknown", "GET", "/organizers/nope", None)
+compare("organizer events", "GET", f"/organizers/{org}/events", None)
+compare("subscribe", "POST", f"/organizers/{org}/subscribe", None, me)
+compare("subscribe unknown", "POST", "/organizers/nope/subscribe", None, me)
+compare("subscriptions", "GET", "/subscriptions", None, me)
+compare("subscriptions people tab", "GET", "/subscriptions?tab=people", None, me)
+compare("organizer after subscribe", "GET", f"/organizers/{org}", None)
+compare("feed", "GET", "/feed", None, me)
+compare("unsubscribe", "DELETE", f"/organizers/{org}/subscribe", None, me)
+compare("notifications", "GET", "/notifications", None, me)
+compare("notifications read-all", "POST", "/notifications/read-all", None, me)
+compare("subscription requests", "GET", "/subscription-requests", None, me)
+compare("approve unknown request", "POST", "/subscription-requests/nope/approve", None, me)
+compare("reject unknown request", "POST", "/subscription-requests/nope/reject", None, me)
+for q in (f"/search?q=Концерт", "/search?q=К", f"/search?q=Джаз-клуб%20{run}&type=organizers",
+          "/search?q=Дина&type=people", "/search?q=musi&type=genres", "/search"):
+    compare("search " + q.split("?")[-1], "GET", q, None)
+
 # ---------- report ----------
-# Deliberate, documented deviations: Kotlin answers a body it cannot parse on POST /events with
-# 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
-EXPECTED = {"ERR create bad json"}
+# Deliberate, documented deviations: Kotlin answers a body it cannot parse, or one without a
+# required field, with 500 INTERNAL (an uncaught exception); Go answers 400 BAD_REQUEST.
+# PATCH /users/me with nothing to change crashes Kotlin (Exposed builds an UPDATE without SET):
+# 500; Go answers the unchanged profile.
+EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/me blank name", "PATCH /users/me empty"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)
