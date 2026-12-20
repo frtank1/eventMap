@@ -50,7 +50,7 @@ func (h *MapData) worldFile(w http.ResponseWriter, path string, immutable bool) 
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // G705: an embedded JSON file of our own, served as application/json
 }
 
 func (h *MapData) WorldManifest(w http.ResponseWriter, _ *http.Request) {

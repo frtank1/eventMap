@@ -217,13 +217,13 @@ func (h *Media) File(w http.ResponseWriter, r *http.Request) {
 	if !partial {
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		w.WriteHeader(200)
-		_, _ = w.Write(data)
+		_, _ = w.Write(data) //nolint:gosec // G705: whitelisted image/video types only, with nosniff
 		return
 	}
 	w.Header().Set("Content-Range", "bytes "+strconv.Itoa(from)+"-"+strconv.Itoa(to)+"/"+strconv.Itoa(len(data)))
 	w.Header().Set("Content-Length", strconv.Itoa(to-from+1))
 	w.WriteHeader(http.StatusPartialContent)
-	_, _ = w.Write(data[from : to+1])
+	_, _ = w.Write(data[from : to+1]) //nolint:gosec // G705: as above
 }
 
 // ByteRange parses "bytes=a-b", "bytes=a-" and "bytes=-n" within size; anything else means the whole file.

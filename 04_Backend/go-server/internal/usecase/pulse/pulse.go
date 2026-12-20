@@ -99,6 +99,7 @@ type cell struct{ lat, lng int }
 // round is Kotlin's roundToInt: halves go up, also for negative numbers.
 func round(x float64) int { return int(math.Floor(x + 0.5)) }
 
+//nolint:unparam // the two radii (NearEventDeg, CellDeg) are separate settings that happen to be equal now
 func near(a, b, within float64) bool { return math.Abs(a-b) < within }
 
 // Plan is the pure part of a pass: per-event glow and crowd, anomalies to open and to close.

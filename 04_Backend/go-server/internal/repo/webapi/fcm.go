@@ -49,7 +49,8 @@ func NewFCM(projectID, clientEmail, privateKeyPEM string, tokens usecase.DeviceT
 	if err != nil {
 		return nil, fmt.Errorf("FCM_PRIVATE_KEY: %w", err)
 	}
-	return &FCM{ProjectID: projectID, ClientEmail: clientEmail, Key: key, Tokens: tokens,
+	return &FCM{ //nolint:gosec // G101: these are Google's public endpoints, the key is parsed above
+		ProjectID: projectID, ClientEmail: clientEmail, Key: key, Tokens: tokens,
 		Client: &http.Client{Timeout: 10 * time.Second}, Now: time.Now,
 		TokenURL: "https://oauth2.googleapis.com/token", SendBase: "https://fcm.googleapis.com"}, nil
 }
@@ -96,7 +97,7 @@ func (f *FCM) accessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return "", fmt.Errorf("fcm oauth: %s", resp.Status)
 	}
@@ -144,7 +145,7 @@ func (f *FCM) SendToUser(ctx context.Context, userID, title, body string, data m
 			continue
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		switch {
 		case resp.StatusCode/100 == 2:
 			sent++

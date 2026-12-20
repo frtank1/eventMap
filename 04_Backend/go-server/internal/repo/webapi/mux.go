@@ -75,7 +75,7 @@ func (m *Mux) CreateUpload(ctx context.Context, mediaID string) (entity.MuxUploa
 	if err != nil {
 		return entity.MuxUpload{}, providerFailure()
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return entity.MuxUpload{}, providerFailure()
 	}

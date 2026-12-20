@@ -83,7 +83,7 @@ func Prepare(ctx context.Context, pool *pgxpool.Pool, migrations fs.FS) error {
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	if err := goose.UpContext(ctx, sqlDB, "."); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
@@ -104,13 +104,13 @@ func AdoptFlyway(ctx context.Context, pool *pgxpool.Pool, migrations fs.FS) erro
 		return fmt.Errorf("no Flyway history: %w", err)
 	}
 	if v != SchemaVersion {
-		return fmt.Errorf("Flyway is at V%d, expected V%d", v, SchemaVersion)
+		return fmt.Errorf("flyway is at V%d, expected V%d", v, SchemaVersion)
 	}
 	sqlDB, err := gooseDB(pool, migrations)
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	if _, err := goose.EnsureDBVersionContext(ctx, sqlDB); err != nil {
 		return err
 	}

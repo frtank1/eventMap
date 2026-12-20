@@ -92,7 +92,7 @@ func (v *Venues) Building(ctx context.Context, id string) (*entity.VenueBuilding
 	if err != nil {
 		return nil, unavailable(0)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var b *entity.VenueBuilding
 	switch resp.StatusCode {
 	case 200:

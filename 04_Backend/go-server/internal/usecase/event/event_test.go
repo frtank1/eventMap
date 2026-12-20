@@ -126,7 +126,7 @@ func TestGuestSuggestionWaitsForModeratorAndContactIsErased(t *testing.T) {
 	}
 
 	// Re-sent form: still one suggestion; wrong inputs are refused.
-	uc.Suggest(ctx, suggestion())
+	_, _, _ = uc.Suggest(ctx, suggestion())
 	almaty := suggestion()
 	almaty.Location.Lat, almaty.Location.Lng = 43.2, 76.9
 	past := suggestion()
@@ -157,7 +157,7 @@ func TestGuestSuggestionWaitsForModeratorAndContactIsErased(t *testing.T) {
 
 	second := suggestion()
 	second.Title = "Второе предложение"
-	uc.Suggest(ctx, second)
+	_, _, _ = uc.Suggest(ctx, second)
 	pending, _ = repo.ByModeration(ctx, "pending", 10)
 	if _, out, _, _ := uc.Moderate(ctx, pending[0].ID, false, ptr(" дубль ")); out != event.OK {
 		t.Fatalf("reject: %v", out)
