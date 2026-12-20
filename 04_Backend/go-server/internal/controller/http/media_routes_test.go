@@ -54,8 +54,13 @@ func TestMediaThroughTheRouter(t *testing.T) {
 		r.header.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("mux confirm without event %d %s", r.code, r.body)
 	}
-	r = s.do("POST", "/videos", `{"mediaUrl":"https://x/v.mp4","caption":" Танцы "}`, "Authorization", tok)
-	if r.code != 201 || !strings.Contains(r.body, `"eventId":"","caption":"Танцы","mediaUrl":"https://x/v.mp4","thumb":"https://x/v.mp4"}`) {
+	if r := s.do("POST", "/videos", `{"mediaUrl":"https://x/v.mp4"}`, "Authorization", tok); r.code != 422 || !strings.Contains(r.body, "BAD_URL") {
+		t.Fatalf("a foreign link %d %s", r.code, r.body)
+	}
+	vp := decode[map[string]string](t, s.do("POST", "/media/presign", `{"kind":"video","contentType":"video/mp4"}`, "Authorization", tok).body)
+	vurl := vp["publicUrl"]
+	r = s.do("POST", "/videos", `{"mediaUrl":"`+vurl+`","caption":" Танцы "}`, "Authorization", tok)
+	if r.code != 201 || !strings.Contains(r.body, `"eventId":"","caption":"Танцы","mediaUrl":"`+vurl+`","thumb":"`+vurl+`"}`) {
 		t.Fatalf("video %d %s", r.code, r.body)
 	}
 	vid := decode[map[string]any](t, r.body)["id"].(string)

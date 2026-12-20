@@ -83,21 +83,52 @@ func TestPresignAndTheFallbackUpload(t *testing.T) {
 	}
 }
 
+func own(key string) string { return "https://api.test/media/files/" + key }
+
+func TestOnlyOwnUploadsAreAccepted(t *testing.T) {
+	w := setup()
+	for _, url := range []string{"https://evil.test/a.png", own("image/u2/m1.png"), own("image/u1/m1.jpg"), own("video/u1/m1.png"),
+		own("image/u1/other.png"), own("image/u1/m1.png") + "?x=1", ""} {
+		if _, _, err := w.uc.Confirm(ctx, "u1", "m1", url, "image/png", "image", nil); func() string { _, c := code(t, err); return c }() != "BAD_URL" {
+			t.Errorf("confirm accepted %q", url)
+		}
+	}
+	if _, _, err := w.uc.Confirm(ctx, "u1", "a/b", own("image/u1/a/b.png"), "image/png", "image", nil); func() string { _, c := code(t, err); return c }() != "BAD_URL" {
+		t.Error("an id with a slash")
+	}
+	for _, c := range []struct{ url, thumb string }{
+		{"https://cdn.test/v.mp4", ""}, {own("video/u2/v.mp4"), ""}, {own("video/u1/"), ""}, {own("video/u1/a/v.mp4"), ""},
+		{own("image/u1/p.png"), ""}, {own("video/u1/v.mp4"), "https://evil.test/p.png"}, {own("video/u1/v.mp4"), own("image/u2/p.png")},
+	} {
+		var thumb *string
+		if c.thumb != "" {
+			thumb = &c.thumb
+		}
+		if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, c.url, thumb, "", "", nil); func() string { _, code := code(t, err); return code }() != "BAD_URL" {
+			t.Errorf("reel accepted %q / %q", c.url, c.thumb)
+		}
+	}
+	poster := own("image/u1/p.png")
+	if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, own("video/u1/v.mp4"), &poster, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestConfirmAndWhoSeesMedia(t *testing.T) {
 	w := setup()
 	pub, hidden := "pub", "hid"
 	w.store.Hidden[hidden] = "org"
-	m, viaMux, err := w.uc.Confirm(ctx, "u1", "m1", "https://x/a.png", "image/png", "image", &pub)
+	m, viaMux, err := w.uc.Confirm(ctx, "u1", "m1", own("image/u1/m1.png"), "image/png", "image", &pub)
 	if err != nil || viaMux || m.Provider != "storage" || m.Status != "ready" || m.CreatedAt != w.now.UnixMilli() {
 		t.Fatalf("%+v %v", m, err)
 	}
-	if _, _, err := w.uc.Confirm(ctx, "u1", "m1", "https://x/a.png", "image/png", "image", &pub); func() int { s, _ := code(t, err); return s }() != 409 {
+	if _, _, err := w.uc.Confirm(ctx, "u1", "m1", own("image/u1/m1.png"), "image/png", "image", &pub); func() int { s, _ := code(t, err); return s }() != 409 {
 		t.Fatal("a repeated id is a conflict, not a 500")
 	}
-	_, _, _ = w.uc.Confirm(ctx, "org", "m2", "https://x/b.png", "image/png", "image", &hidden)
-	_, _, _ = w.uc.Confirm(ctx, "u1", "loose", "https://x/c.png", "image/png", "image", nil)
+	_, _, _ = w.uc.Confirm(ctx, "org", "m2", own("image/org/m2.png"), "image/png", "image", &hidden)
+	_, _, _ = w.uc.Confirm(ctx, "u1", "loose", own("image/u1/loose.png"), "image/png", "image", nil)
 
 	if list, err := w.uc.EventMedia(ctx, pub, ""); err != nil || len(list) != 1 {
 		t.Fatalf("a guest sees a public event: %v %v", list, err)
@@ -124,6 +155,7 @@ func TestConfirmAndWhoSeesMedia(t *testing.T) {
 
 func TestStorageReels(t *testing.T) {
 	w := setup()
+	vid := own("video/u1/v.mp4")
 	e := entity.NewEvent()
 	e.Title, e.Category = "Концерт", "music"
 	ev, _ := w.events.Create(ctx, e)
@@ -131,18 +163,18 @@ func TestStorageReels(t *testing.T) {
 		t.Fatal(err)
 	}
 	nope := "nope"
-	if _, _, err := w.uc.CreateVideo(ctx, "u1", &nope, "https://x/v.mp4", nil, "", "", nil); func() string { _, c := code(t, err); return c }() != "EVENT_NOT_FOUND" {
+	if _, _, err := w.uc.CreateVideo(ctx, "u1", &nope, vid, nil, "", "", nil); func() string { _, c := code(t, err); return c }() != "EVENT_NOT_FOUND" {
 		t.Fatal(err)
 	}
-	v, _, err := w.uc.CreateVideo(ctx, "u1", &ev.ID, "https://x/v.mp4", nil, "  Танцы ", "", nil)
-	if err != nil || v.Caption != "Танцы" || v.Category != "music" || *v.Thumb != "https://x/v.mp4" || v.EventID != ev.ID {
+	v, _, err := w.uc.CreateVideo(ctx, "u1", &ev.ID, vid, nil, "  Танцы ", "", nil)
+	if err != nil || v.Caption != "Танцы" || v.Category != "music" || *v.Thumb != vid || v.EventID != ev.ID {
 		t.Fatalf("%+v %v", v, err)
 	}
 	blank := "  "
-	if v2, _, _ := w.uc.CreateVideo(ctx, "u1", &blank, "https://x/v.mp4", nil, "", "sport", nil); v2.EventID != "" || v2.Category != "sport" {
+	if v2, _, _ := w.uc.CreateVideo(ctx, "u1", &blank, vid, nil, "", "sport", nil); v2.EventID != "" || v2.Category != "sport" {
 		t.Fatalf("a blank event id is dropped: %+v", v2)
 	}
-	if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, "https://x/v.mp4", nil, strings.Repeat("я", 501), "", nil); func() int { s, _ := code(t, err); return s }() != 400 {
+	if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, vid, nil, strings.Repeat("я", 501), "", nil); func() int { s, _ := code(t, err); return s }() != 400 {
 		t.Fatal("too long a caption is a 400, not a database 500")
 	}
 	if n, _ := w.uc.React(ctx, v.ID, "u2"); *n != 1 {
@@ -159,7 +191,7 @@ func TestStorageReels(t *testing.T) {
 		t.Fatal("unknown video")
 	}
 	w.uc.MuxOn = true
-	if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, "https://x/v.mp4", nil, "", "", nil); func() int { s, _ := code(t, err); return s }() != 422 {
+	if _, _, err := w.uc.CreateVideo(ctx, "u1", nil, vid, nil, "", "", nil); func() int { s, _ := code(t, err); return s }() != 422 {
 		t.Fatal("with Mux on, a bare URL is an old app")
 	}
 }

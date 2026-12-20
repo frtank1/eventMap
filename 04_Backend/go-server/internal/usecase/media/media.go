@@ -129,6 +129,10 @@ func (u *UseCase) Confirm(ctx context.Context, userID, mediaID, url, contentType
 	if kind == "video" && u.MuxOn {
 		return entity.Media{}, true, fail(422, "BAD_REQUEST", "Требуется загрузка через видеосервис")
 	}
+	// The link must be the one presign gave this user for this id: Kotlin stored any URL a client sent.
+	if url != u.uploadedURL(userID, mediaID, contentType, kind) {
+		return entity.Media{}, false, fail(422, "BAD_URL", "Файл загружен не через хранилище EventMap")
+	}
 	m, err := u.Media.Create(ctx, entity.Media{ID: mediaID, OwnerUserID: userID, URL: url, ContentType: contentType, Kind: kind,
 		EventID: eventID, CreatedAt: u.Now().UnixMilli(), Provider: "storage", Status: "ready"})
 	if errors.Is(err, usecase.ErrConflict) {
@@ -247,6 +251,10 @@ func (u *UseCase) CreateVideo(ctx context.Context, authorID string, eventID *str
 	if textx.Len16(caption) > 500 || len(mediaURL) > 1024 || (thumb != nil && len(*thumb) > 1024) {
 		return entity.Video{}, false, fail(400, "BAD_REQUEST", "Слишком длинная подпись или ссылка")
 	}
+	// The reel and its poster must be this author's own uploads to our storage (Kotlin took any URL).
+	if !u.ownUpload(authorID, mediaURL, "video") || (thumb != nil && !u.ownUpload(authorID, *thumb, "image", "video")) {
+		return entity.Video{}, false, fail(422, "BAD_URL", "Файл загружен не через хранилище EventMap")
+	}
 	cat := category
 	var stored *string
 	if eventID != nil && !textx.IsBlank(*eventID) {
@@ -363,4 +371,24 @@ func NextStatus(current string, e entity.MuxEvent, maxDuration int) string {
 		return "processing"
 	}
 	return current
+}
+
+// uploadedURL is the public link presign gave userID for mediaID, or "" for an unknown kind or type.
+func (u *UseCase) uploadedURL(userID, mediaID, contentType, kind string) string {
+	ext := map[string]map[string]string{"image": imageTypes, "video": videoTypes}[kind][contentType]
+	if ext == "" || mediaID == "" || strings.ContainsAny(mediaID, "/?#") {
+		return ""
+	}
+	return u.Storage.PublicURL(kind + "/" + userID + "/" + mediaID + "." + ext)
+}
+
+// ownUpload: url is a file userID uploaded to our storage under one of kinds.
+func (u *UseCase) ownUpload(userID, url string, kinds ...string) bool {
+	for _, kind := range kinds {
+		prefix := u.Storage.PublicURL(kind + "/" + userID + "/")
+		if rest, ok := strings.CutPrefix(url, prefix); ok && rest != "" && !strings.ContainsAny(rest, "/?#") {
+			return true
+		}
+	}
+	return false
 }

@@ -26,6 +26,8 @@ func mediaUC(t *testing.T) (*media.UseCase, *persistent.EventRepo, *usecasetest.
 		Secret: "k", MaxVideosPerDay: 3, MaxDurationSeconds: 120, Now: time.Now}, ev, mux
 }
 
+func file(key string) string { return "http://api.test/media/files/" + key }
+
 func TestMediaAccessCoverAndBlobsOnPostgres(t *testing.T) {
 	uc, ev, _ := mediaUC(t)
 	pool := ev.Pool
@@ -58,12 +60,12 @@ func TestMediaAccessCoverAndBlobsOnPostgres(t *testing.T) {
 	pub := "pub"
 	at := func(ms int64) func() time.Time { return func() time.Time { return time.UnixMilli(ms) } }
 	uc.Now = at(1000)
-	_, _, _ = uc.Confirm(ctx, org, "cover", "https://x/c.png", "image/png", "image", nil)
+	_, _, _ = uc.Confirm(ctx, org, "cover", file("image/"+org+"/cover.png"), "image/png", "image", nil)
 	uc.Now = at(2000)
-	_, _, _ = uc.Confirm(ctx, guest, "older", "https://x/o.png", "image/png", "image", &pub)
+	_, _, _ = uc.Confirm(ctx, guest, "older", file("image/"+guest+"/older.png"), "image/png", "image", &pub)
 	uc.Now = at(3000)
-	_, _, _ = uc.Confirm(ctx, stranger, "newer", "https://x/n.png", "image/png", "image", &pub)
-	if _, _, err := uc.Confirm(ctx, stranger, "newer", "https://x/n.png", "image/png", "image", &pub); err == nil {
+	_, _, _ = uc.Confirm(ctx, stranger, "newer", file("image/"+stranger+"/newer.png"), "image/png", "image", &pub)
+	if _, _, err := uc.Confirm(ctx, stranger, "newer", file("image/"+stranger+"/newer.png"), "image/png", "image", &pub); err == nil {
 		t.Fatal("a repeated media id is refused")
 	}
 	list, err := uc.EventMedia(ctx, "pub", "")
@@ -99,12 +101,12 @@ func TestReelsAndLikesOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, priv := "pub", "priv"
-	v, _, err := uc.CreateVideo(ctx, me, &pub, "https://x/v.mp4", nil, " Танцы ", "", nil)
+	v, _, err := uc.CreateVideo(ctx, me, &pub, file("video/"+me+"/v.mp4"), nil, " Танцы ", "", nil)
 	if err != nil || v.Category != "music" {
 		t.Fatalf("%+v %v", v, err)
 	}
-	_, _, _ = uc.CreateVideo(ctx, me, &priv, "https://x/p.mp4", nil, "", "", nil)
-	_, _, _ = uc.CreateVideo(ctx, me, nil, "https://x/n.mp4", nil, "", "", nil)
+	_, _, _ = uc.CreateVideo(ctx, me, &priv, file("video/"+me+"/p.mp4"), nil, "", "", nil)
+	_, _, _ = uc.CreateVideo(ctx, me, nil, file("video/"+me+"/n.mp4"), nil, "", "", nil)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ { // a burst of taps: the count ends even and never fails on the key
 		wg.Add(1)
@@ -130,7 +132,7 @@ func TestReelsAndLikesOnPostgres(t *testing.T) {
 			mine = f
 		}
 	}
-	if !mine.Liked || mine.Likes != 1 || mine.EventTitle != "Концерт" || mine.AuthorName != "Я" || mine.Caption != "Танцы" || *mine.Thumb != "https://x/v.mp4" {
+	if !mine.Liked || mine.Likes != 1 || mine.EventTitle != "Концерт" || mine.AuthorName != "Я" || mine.Caption != "Танцы" || *mine.Thumb != file("video/"+me+"/v.mp4") {
 		t.Fatalf("%+v", mine)
 	}
 	if n, _ := uc.React(ctx, "nope", me); n != nil {

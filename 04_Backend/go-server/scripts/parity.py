@@ -728,8 +728,10 @@ compare("ERR presign missing kind", "POST", "/media/presign", json.dumps({"conte
 a, b = compare("presign image", "POST", "/media/presign", json.dumps({"kind": "image", "contentType": "image/png"}), auth,
                generated=True, also=URLS)
 kp, gp = json.loads(a[2]), json.loads(b[2])
-compare("presign video (storage)", "POST", "/media/presign", json.dumps({"kind": "video", "contentType": "video/mp4",
+a, b = compare("presign video (storage)", "POST", "/media/presign", json.dumps({"kind": "video", "contentType": "video/mp4",
         "sizeBytes": 1000}), auth, generated=True, also=URLS)
+# Reels must point at the author's own uploads (Go): each server gets the links it handed out.
+kvurl, gvurl = json.loads(a[2])["publicUrl"], json.loads(b[2])["publicUrl"]
 
 
 def local(u):
@@ -812,14 +814,20 @@ compare("mux confirm unknown event", "POST", "/media/confirm", json.dumps({**mux
 
 compare("video without token", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4"}))
 compare("video without url", "POST", "/videos", json.dumps({"caption": "Привет"}), auth)
-compare("video unknown event", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4", "eventId": "nope"}), auth)
-vid = lambda ev: json.dumps({"mediaUrl": f"https://cdn.example/v{run}.mp4", "eventId": ev, "caption": "  Танцы  "})
-a, b = compare("video", "POST", "/videos", vid(go_event), auth, kt_body=vid(kt_event), generated=True, also=("eventId",))
+own = lambda url, **kw: json.dumps({"mediaUrl": url, **kw})
+compare("video unknown event", "POST", "/videos", own(gvurl, eventId="nope"), auth, kt_body=own(kvurl, eventId="nope"))
+compare("video foreign link (Kotlin stores any URL)", "POST", "/videos", own("https://cdn.example/v.mp4"), auth, generated=True)
+compare("video someone else's upload (Kotlin stores any URL)", "POST", "/videos", own(gvurl), me, kt_body=own(kvurl), generated=True)
+compare("confirm foreign link (Kotlin stores any URL)", "POST", "/media/confirm", json.dumps({"mediaId": f"f{run}", "url":
+        "https://cdn.example/a.png", "contentType": "image/png", "kind": "image"}), auth, generated=True)
+VURLS = ("mediaUrl", "thumb", "eventId")
+a, b = compare("video", "POST", "/videos", own(gvurl, eventId=go_event, caption="  Танцы  "), auth,
+               kt_body=own(kvurl, eventId=kt_event, caption="  Танцы  "), generated=True, also=VURLS)
 kv, gv = json.loads(a[2]).get("id", "?"), json.loads(b[2]).get("id", "?")
-compare("video without event, own category", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4",
-        "thumb": "https://x/t.jpg", "category": "sport"}), auth, generated=True)
-compare("video blank event", "POST", "/videos", json.dumps({"mediaUrl": "https://x/v.mp4", "eventId": "  "}), auth,
-        generated=True)
+compare("video without event, own category", "POST", "/videos", own(gvurl, thumb=gp["publicUrl"], category="sport"), auth,
+        kt_body=own(kvurl, thumb=kp["publicUrl"], category="sport"), generated=True, also=VURLS)
+compare("video blank event", "POST", "/videos", own(gvurl, eventId="  "), auth, kt_body=own(kvurl, eventId="  "),
+        generated=True, also=VURLS)
 compare("mux video without event", "POST", "/videos", json.dumps({"mediaId": "mux-nope"}), auth)
 compare("mux video unknown upload", "POST", "/videos", json.dumps({"mediaId": "mux-nope", "eventId": go_event}), auth,
         kt_body=json.dumps({"mediaId": "mux-nope", "eventId": kt_event}))
@@ -862,7 +870,9 @@ EXPECTED = {"ERR create bad json", "ERR login missing password", "PATCH /users/m
             "capsule create (Kotlin schema mismatch)", "capsules nearby (Kotlin schema mismatch)",
             "capsule open unknown (Kotlin schema mismatch)", "ERR ping without lng",
             "ERR push register missing token", "ERR push test missing body",
-            "ERR presign missing kind", "ERR confirm missing url", "confirm again (Kotlin primary-key 500)"}
+            "ERR presign missing kind", "ERR confirm missing url", "confirm again (Kotlin primary-key 500)",
+            "video foreign link (Kotlin stores any URL)", "video someone else's upload (Kotlin stores any URL)",
+            "confirm foreign link (Kotlin stores any URL)"}
 bad = [(n, d) for n, d in results if d and n not in EXPECTED]
 for name, diffs in results:
     print(("EXPECTED " if diffs and name in EXPECTED else "DIFF " if diffs else "same ") + name)
